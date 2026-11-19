@@ -1,0 +1,26 @@
+# 演示素材（几十 MB 的示例照片、挑选结果）不进版本库，仓库只放代码/文档/测试
+demo_downloads/
+demo_pictures/
+demo_web_pick/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+build/
+dist/
+
+# 运行产物
+out/
+selected/
+thumbs/
+.autopick-cache/
+*.log
+
+# 编辑器 / 系统
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,768 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>autopick · 自动挑图</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='22' fill='%230b0d10'/%3E%3Ccircle cx='50' cy='50' r='26' fill='none' stroke='%233ee0b5' stroke-width='9'/%3E%3Cpath d='M36 52l10 10 20-22' fill='none' stroke='%233ee0b5' stroke-width='9' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<style>
+  :root{
+    --bg:#0b0d10; --panel:#12151a; --panel2:#171b21; --line:#232833;
+    --text:#e9ecf2; --dim:#8a93a3; --dim2:#5f6878;
+    --accent:#3ee0b5; --accent-d:#1b5b4c; --danger:#ff5c5c; --warn:#ffb020;
+    --s:#ffd24a; --a:#3ee0b5; --b:#5aa9ff; --c:#8a93a3; --d:#5b6472;
+    --r:10px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+    font:14px/1.55 -apple-system,"Segoe UI","Microsoft YaHei",system-ui,sans-serif}
+  button,input,select,textarea{font:inherit;color:inherit}
+  ::-webkit-scrollbar{width:10px;height:10px}
+  ::-webkit-scrollbar-thumb{background:#2a303c;border-radius:6px}
+  ::-webkit-scrollbar-thumb:hover{background:#39414f}
+
+  /* ---------- 顶栏 ---------- */
+  .top{position:sticky;top:0;z-index:30;background:rgba(11,13,16,.92);
+    backdrop-filter:blur(10px);border-bottom:1px solid var(--line)}
+  .top-in{max-width:1800px;margin:0 auto;padding:10px 16px;display:flex;
+    align-items:center;gap:12px;flex-wrap:wrap}
+  .brand{display:flex;align-items:center;gap:9px;font-weight:650;letter-spacing:.3px;
+    white-space:nowrap;user-select:none}
+  .brand i{width:9px;height:9px;border-radius:50%;background:var(--accent);
+    box-shadow:0 0 12px var(--accent);display:block}
+  .brand small{color:var(--dim2);font-weight:400;font-size:12px}
+  .path{flex:1;min-width:220px;display:flex;gap:8px}
+  .path input{flex:1;min-width:0;background:var(--panel);border:1px solid var(--line);
+    border-radius:8px;padding:9px 12px;outline:none}
+  .path input:focus{border-color:var(--accent-d)}
+  .btn{border:1px solid var(--line);background:var(--panel2);border-radius:8px;
+    padding:9px 14px;cursor:pointer;white-space:nowrap;transition:.15s;
+    display:inline-flex;align-items:center;gap:6px}
+  .btn:hover{background:#1e232b;border-color:#333b49}
+  .btn:active{transform:translateY(1px)}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:#04231b;
+    font-weight:650}
+  .btn.primary:hover{filter:brightness(1.08)}
+  .btn.primary:disabled{opacity:.45;cursor:not-allowed;filter:none}
+  .btn.ghost{background:transparent}
+  .btn.sm{padding:6px 10px;font-size:13px}
+  .icon{width:16px;height:16px;display:inline-block;vertical-align:-3px}
+
+  /* 参数抽屉 */
+  .opts{max-width:1800px;margin:0 auto;padding:0 16px;display:none;
+    grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:10px 14px;
+    border-bottom:1px solid var(--line);padding-bottom:14px}
+  .opts.open{display:grid}
+  .field{display:flex;flex-direction:column;gap:5px}
+  .field > label{font-size:12px;color:var(--dim)}
+  .field input,.field select{background:var(--panel);border:1px solid var(--line);
+    border-radius:7px;padding:7px 9px;outline:none;width:100%}
+  .field input:focus,.field select:focus{border-color:var(--accent-d)}
+  .field .hint{font-size:11px;color:var(--dim2)}
+  .seg{display:flex;gap:6px}
+  .seg button{flex:1;border:1px solid var(--line);background:var(--panel);border-radius:7px;
+    padding:7px 4px;cursor:pointer;font-size:12.5px;color:var(--dim);transition:.15s}
+  .seg button.on{background:var(--accent-d);border-color:var(--accent);color:var(--accent)}
+
+  /* ---------- 进度 ---------- */
+  .prog{max-width:1800px;margin:0 auto;padding:10px 16px;display:none;
+    align-items:center;gap:12px}
+  .prog.show{display:flex}
+  .track{flex:1;height:6px;background:#1b2029;border-radius:4px;overflow:hidden}
+  .bar{height:100%;width:0;background:linear-gradient(90deg,#1b8f74,var(--accent));
+    border-radius:4px;transition:width .3s ease}
+  .prog .txt{color:var(--dim);font-size:12.5px;white-space:nowrap;font-variant-numeric:tabular-nums}
+  .prog .txt b{color:var(--text);font-weight:600}
+  .spin{width:13px;height:13px;border:2px solid #2a303c;border-top-color:var(--accent);
+    border-radius:50%;animation:sp .8s linear infinite;flex:none}
+  @keyframes sp{to{transform:rotate(360deg)}}
+  .banner{max-width:1800px;margin:8px auto 0;padding:9px 14px;border-radius:8px;
+    display:none;font-size:13px}
+  .banner.show{display:block}
+  .banner.err{background:#3a1518;border:1px solid #6d2530;color:#ff9b9b}
+  .banner.ok{background:#0f2e26;border:1px solid #1d5b4a;color:var(--accent)}
+
+  /* ---------- 工具条 ---------- */
+  .tool{max-width:1800px;margin:0 auto;padding:10px 16px;display:flex;
+    align-items:center;gap:10px;flex-wrap:wrap}
+  .stats{color:var(--dim);font-size:13px;display:flex;gap:14px;flex-wrap:wrap;
+    font-variant-numeric:tabular-nums}
+  .stats b{color:var(--text);font-weight:600}
+  .stats .sel b{color:var(--accent)}
+  .stats .dup b{color:var(--warn)}
+  .stats .bad b{color:var(--danger)}
+  .spacer{flex:1}
+  .chips{display:flex;gap:6px;flex-wrap:wrap}
+  .chip{border:1px solid var(--line);background:var(--panel);border-radius:999px;
+    padding:5px 12px;cursor:pointer;font-size:12.5px;color:var(--dim);transition:.15s}
+  .chip:hover{border-color:#333b49;color:var(--text)}
+  .chip.on{background:var(--accent-d);border-color:var(--accent);color:var(--accent)}
+  .sortsel{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+    padding:6px 10px;outline:none;font-size:13px}
+  .qin{background:var(--panel);border:1px solid var(--line);border-radius:8px;
+    padding:6px 10px;outline:none;font-size:13px;color:var(--text);width:150px}
+  .qin:focus{border-color:var(--accent)}
+  .qin::placeholder{color:var(--dim)}
+
+  /* ---------- 网格 ---------- */
+  .grid{max-width:1800px;margin:0 auto;padding:4px 16px 120px;
+    display:grid;grid-template-columns:repeat(auto-fill,minmax(212px,1fr));gap:12px}
+  .card{position:relative;background:var(--panel);border:1px solid var(--line);
+    border-radius:var(--r);overflow:hidden;cursor:pointer;transition:.16s;
+    display:flex;flex-direction:column}
+  .card:hover{border-color:#3a4351;transform:translateY(-2px);
+    box-shadow:0 8px 24px rgba(0,0,0,.45)}
+  .card.sel{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-d),
+    0 8px 26px rgba(62,224,181,.12)}
+  .card.dup .ph{filter:grayscale(.85) brightness(.62)}
+  .card.bad .ph{filter:grayscale(1) brightness(.45)}
+  .ph{position:relative;aspect-ratio:4/3;background:#0e1116;overflow:hidden}
+  .ph img{width:100%;height:100%;object-fit:cover;display:block;transition:.35s}
+  .card:hover .ph img{transform:scale(1.045)}
+  .ph .noimg{position:absolute;inset:0;display:flex;align-items:center;
+    justify-content:center;color:var(--dim2);font-size:12px;text-align:center;padding:8px}
+  .gr{position:absolute;top:8px;left:8px;font-size:11px;font-weight:700;
+    padding:1px 7px;border-radius:5px;background:#0009;backdrop-filter:blur(3px);
+    letter-spacing:.5px}
+  .gr.S{color:var(--s)} .gr.A{color:var(--a)} .gr.B{color:var(--b)}
+  .gr.C{color:var(--c)} .gr.D{color:var(--d)}
+  .tag{position:absolute;top:8px;right:8px;font-size:10.5px;padding:1px 7px;
+    border-radius:5px;background:#0009;backdrop-filter:blur(3px);color:var(--warn)}
+  .tick{position:absolute;right:8px;bottom:8px;width:26px;height:26px;border-radius:50%;
+    border:1.5px solid #ffffff8c;background:#00000066;backdrop-filter:blur(3px);
+    display:flex;align-items:center;justify-content:center;font-size:14px;
+    color:transparent;transition:.15s;cursor:pointer}
+  .tick:hover{border-color:#fff}
+  .card.sel .tick{background:var(--accent);border-color:var(--accent);color:#04231b;
+    font-weight:800}
+  .meta{padding:8px 10px 9px;display:flex;flex-direction:column;gap:5px}
+  .name{font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+    color:#cfd5e0}
+  .row{display:flex;align-items:center;gap:8px}
+  .score{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;
+    letter-spacing:-.2px}
+  .muted{color:var(--dim2);font-size:11px}
+  .bars{display:flex;gap:3px;height:4px;margin-top:1px}
+  .bars i{display:block;height:100%;border-radius:2px;background:#2a303c;flex:1;
+    position:relative;overflow:hidden}
+  .bars i::after{content:"";position:absolute;inset:0;width:var(--w,0%);
+    background:var(--c,var(--accent));border-radius:2px}
+
+  /* 空状态 */
+  .empty{grid-column:1/-1;text-align:center;padding:80px 20px;color:var(--dim2)}
+  .empty h3{color:var(--dim);font-weight:500;margin:0 0 8px}
+  .empty p{margin:4px 0;font-size:13px}
+  .kbd{display:inline-block;border:1px solid var(--line);border-bottom-width:2px;
+    border-radius:5px;padding:0 5px;font-size:11px;color:var(--dim);margin:0 2px}
+
+  /* ---------- 灯箱 ---------- */
+  .lb{position:fixed;inset:0;z-index:100;background:rgba(6,8,11,.96);
+    display:none;flex-direction:column}
+  .lb.show{display:flex}
+  .lb-top{display:flex;align-items:center;gap:12px;padding:12px 18px;
+    border-bottom:1px solid #1a1f27}
+  .lb-title{font-size:14px;color:#cfd5e0;overflow:hidden;text-overflow:ellipsis;
+    white-space:nowrap;flex:1}
+  .lb-body{flex:1;display:flex;min-height:0}
+  .lb-img{flex:1;display:flex;align-items:center;justify-content:center;
+    padding:18px;min-width:0;position:relative}
+  .lb-img img{max-width:100%;max-height:100%;object-fit:contain;border-radius:6px}
+  .lb-side{width:330px;border-left:1px solid #1a1f27;padding:16px 18px;
+    overflow-y:auto;flex:none;background:#0d1014}
+  .lb-side h4{margin:0 0 12px;font-size:12px;color:var(--dim);font-weight:500;
+    letter-spacing:.4px;text-transform:uppercase}
+  .kv{display:flex;justify-content:space-between;gap:10px;padding:5px 0;
+    border-bottom:1px dashed #1c222c;font-size:12.5px}
+  .kv span:first-child{color:var(--dim2)}
+  .kv span:last-child{color:#cfd5e0;text-align:right;word-break:break-all}
+  .dim{margin:10px 0}
+  .dim .lab{display:flex;justify-content:space-between;font-size:12px;
+    color:var(--dim);margin-bottom:4px}
+  .dim .tr{height:5px;background:#1b2029;border-radius:3px;overflow:hidden}
+  .dim .tr i{display:block;height:100%;border-radius:3px}
+  .lb-nav{position:absolute;top:50%;transform:translateY(-50%);width:46px;height:46px;
+    border-radius:50%;border:1px solid #2d3440;background:#10141a99;color:#e9ecf2;
+    font-size:20px;cursor:pointer;display:flex;align-items:center;justify-content:center;
+    backdrop-filter:blur(4px);transition:.15s}
+  .lb-nav:hover{background:#1b2029;border-color:#3a4351}
+  .lb-nav.prev{left:16px} .lb-nav.next{right:16px}
+  .lb-foot{padding:10px 18px;border-top:1px solid #1a1f27;display:flex;
+    align-items:center;gap:10px;flex-wrap:wrap}
+  .lb-foot .muted{font-size:12px}
+  .lb-bar{height:4px;background:#1b2029;border-radius:3px;overflow:hidden;margin-top:6px}
+
+  /* Toast */
+  .toast{position:fixed;left:50%;bottom:26px;transform:translate(-50%,20px);
+    background:#1b2029;border:1px solid #333b49;border-radius:9px;padding:10px 18px;
+    font-size:13px;opacity:0;pointer-events:none;transition:.25s;z-index:200;
+    box-shadow:0 10px 30px #000a;max-width:80vw}
+  .toast.show{opacity:1;transform:translate(-50%,0)}
+  .toast.ok{border-color:var(--accent-d);color:var(--accent)}
+  .toast.err{border-color:#6d2530;color:#ff9b9b}
+
+  @media (max-width:760px){
+    .lb-side{display:none}
+    .grid{grid-template-columns:repeat(auto-fill,minmax(150px,1fr))}
+  }
+</style>
+</head>
+<body>
+
+<div class="top">
+  <div class="top-in">
+    <div class="brand"><i></i>autopick <small>自动挑图</small></div>
+    <div class="path">
+      <input id="src" placeholder="粘贴一个图片文件夹路径，或点「浏览」选择…" spellcheck="false">
+      <button class="btn" id="btnBrowse" title="选择文件夹">浏览</button>
+    </div>
+    <button class="btn ghost" id="btnOpts" title="更多参数">参数</button>
+    <button class="btn primary" id="btnRun">开始挑图</button>
+  </div>
+  <div class="opts" id="opts">
+    <div class="field">
+      <label>挑选口味</label>
+      <div class="seg" id="presetSeg">
+        <button data-v="balanced" class="on">均衡</button>
+        <button data-v="quality">画质优先</button>
+        <button data-v="aesthetic">构图优先</button>
+        <button data-v="content">内容优先</button>
+      </div>
+      <div class="hint">画质优先 = 清晰度/曝光权重更高；内容优先需要接 AI</div>
+    </div>
+    <div class="field">
+      <label>选中门槛分 <span class="hint">低于此分不入选</span></label>
+      <input id="minScore" type="number" value="60" min="0" max="100" step="1">
+    </div>
+    <div class="field">
+      <label>最多选几张 <span class="hint">留空 = 不限制</span></label>
+      <input id="topN" type="number" placeholder="不限" min="1" step="1">
+    </div>
+    <div class="field">
+      <label>画面描述 <span class="hint">用于语义匹配（需要 AI）</span></label>
+      <input id="desc" placeholder="例：户外草地上的小孩奔跑">
+    </div>
+    <div class="field">
+      <label>输出目录 <span class="hint">留空 = 源目录旁的 _pick 文件夹</span></label>
+      <input id="outDir" placeholder="自动">
+    </div>
+    <div class="field">
+      <label>扫描范围</label>
+      <select id="recursive">
+        <option value="1">包含子文件夹</option>
+        <option value="0">只看当前文件夹</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>挑完复制精选图 <span class="hint">默认不复制，只出报告</span></label>
+      <select id="optCopy">
+        <option value="0">不复制（只出报告）</option>
+        <option value="1">复制到 selected\</option>
+      </select>
+    </div>
+  </div>
+</div>
+
+<div class="prog" id="prog">
+  <div class="spin" id="spin"></div>
+  <div class="track"><div class="bar" id="bar"></div></div>
+  <div class="txt" id="progTxt">准备中…</div>
+</div>
+<div class="banner" id="banner"></div>
+
+<div class="tool" id="tool">
+  <div class="stats" id="stats"></div>
+  <div class="spacer"></div>
+  <div class="chips" id="chips">
+    <button class="chip on" data-f="all">全部</button>
+    <button class="chip" data-f="selected">已选中</button>
+    <button class="chip" data-f="candidate">待定</button>
+    <button class="chip" data-f="duplicate">重复</button>
+    <button class="chip" data-f="error">坏图</button>
+  </div>
+  <select class="sortsel" id="sort">
+    <option value="score">按分数</option>
+    <option value="time">按拍摄时间</option>
+    <option value="name">按文件名</option>
+  </select>
+  <select class="sortsel" id="grade" title="只看某个等级">
+    <option value="">全部等级</option>
+    <option value="S">仅 S 级</option>
+    <option value="A">仅 A 级</option>
+    <option value="B">仅 B 级</option>
+    <option value="C">仅 C 级</option>
+    <option value="D">仅 D 级</option>
+  </select>
+  <input class="qin" id="q" type="search" placeholder="搜文件名…" title="按文件名/相对路径过滤">
+  <button class="btn sm" id="btnExport" title="把当前选中复制/移动到输出目录的 selected/">导出选中</button>
+  <button class="btn sm" id="btnReport" title="生成并在浏览器打开完整报告">打开报告</button>
+  <button class="btn sm" id="btnOpenOut" title="在资源管理器中打开输出目录">打开目录</button>
+</div>
+
+<div class="grid" id="grid">
+  <div class="empty">
+    <h3>还没有开始</h3>
+    <p>选择一个放照片的文件夹，点「开始挑图」。</p>
+    <p class="muted" style="margin-top:14px">
+      分析完成后：<span class="kbd">点击卡片</span> 看大图和分数 ·
+      <span class="kbd">✓</span> 手动选中/取消 ·
+      <span class="kbd">← →</span> 灯箱里翻页 ·
+      <span class="kbd">空格</span> 切换选中
+    </p>
+  </div>
+</div>
+
+<!-- 灯箱 -->
+<div class="lb" id="lb">
+  <div class="lb-top">
+    <div class="lb-title" id="lbTitle"></div>
+    <button class="btn sm" id="lbToggle">选中</button>
+    <button class="btn sm ghost" id="lbPrevTop">上一张</button>
+    <button class="btn sm ghost" id="lbNextTop">下一张</button>
+    <button class="btn sm" id="lbClose">关闭</button>
+  </div>
+  <div class="lb-body">
+    <div class="lb-img">
+      <button class="lb-nav prev" id="lbPrev">‹</button>
+      <img id="lbImg" alt="">
+      <button class="lb-nav next" id="lbNext">›</button>
+    </div>
+    <div class="lb-side" id="lbSide"></div>
+  </div>
+  <div class="lb-foot">
+    <span class="muted" id="lbCount"></span>
+    <span class="spacer"></span>
+    <span class="muted">← → 翻页 · 空格 切换选中 · Esc 关闭</span>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+"use strict";
+const $ = (s) => document.querySelector(s);
+const S = {
+  items: [], limit: 240, job: null, summary: {},
+  filter: "all", sort: "score", preset: "balanced",
+  grade: "", q: "",
+  lbKey: null, polling: false, analyzed: false,
+};
+
+/* ---------------- 小工具 ---------------- */
+function toast(msg, kind = "") {
+  const t = $("#toast");
+  t.textContent = msg;
+  t.className = "toast show " + kind;
+  clearTimeout(toast._t);
+  toast._t = setTimeout(() => { t.className = "toast " + kind; }, 2600);
+}
+async function api(path, body) {
+  const r = await fetch(path, {
+    method: body === undefined ? "GET" : "POST",
+    headers: { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const ct = r.headers.get("Content-Type") || "";
+  if (!ct.includes("json")) throw new Error("服务返回异常");
+  return await r.json();
+}
+const fmtTime = (ts) => {
+  if (!ts) return "—";
+  const d = new Date(ts * 1000);
+  const p = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+const fmtSize = (n) => {
+  if (!n && n !== 0) return "—";
+  if (n < 1024) return n + " B";
+  if (n < 1048576) return (n / 1024).toFixed(0) + " KB";
+  return (n / 1048576).toFixed(1) + " MB";
+};
+const gradeColor = { S: "var(--s)", A: "var(--a)", B: "var(--b)", C: "var(--c)", D: "var(--d)" };
+
+/* ---------------- 参数 ---------------- */
+function readOpts() {
+  return {
+    src: $("#src").value.trim(),
+    preset: S.preset,
+    min_score: $("#minScore").value,
+    top: $("#topN").value,
+    desc: $("#desc").value,
+    out: $("#outDir").value,
+    recursive: $("#recursive").value === "1",
+    copy_selected: $("#optCopy").value === "1",
+  };
+}
+
+/* ---------------- 启动分析 ---------------- */
+async function doAnalyze() {
+  const o = readOpts();
+  if (!o.src) { toast("先选一个图片文件夹", "err"); $("#src").focus(); return; }
+  localStorage.setItem("autopick.src", o.src);
+  localStorage.setItem("autopick.preset", S.preset);
+  $("#btnRun").disabled = true;
+  $("#banner").className = "banner";
+  showProg(true);
+  setProgress({ status: "running", phase: "启动中", done: 0, total: 0, message: "" });
+  try {
+    const r = await api("/api/analyze", o);
+    if (!r.ok) { toast(r.error || "启动失败", "err"); $("#btnRun").disabled = false; return; }
+    poll();
+  } catch (e) {
+    toast("连不上服务：" + e.message, "err");
+    $("#btnRun").disabled = false;
+  }
+}
+
+/* ---------------- 轮询 ---------------- */
+async function poll() {
+  if (S.polling) return;
+  S.polling = true;
+  try {
+    for (;;) {
+      const wantFull = S.analyzed ? 1 : 0;
+      const r = await api("/api/state" + (wantFull ? "?full=1" : ""));
+      S.job = r.job; S.summary = r.summary || {};
+      setProgress(r.job);
+      if (r.job.status === "done") {
+        if (!S.analyzed) { S.analyzed = true; continue; }  // 再拉一次拿 items
+        S.items = r.items || [];
+        S.limit = 240;
+        render();
+        $("#btnRun").disabled = false;
+        showProg(false);
+        bannerOk(r.job.message || "完成");
+        break;
+      }
+      if (r.job.status === "error") {
+        $("#btnRun").disabled = false;
+        showProg(false);
+        bannerErr(r.job.error || "出错了");
+        break;
+      }
+      if (r.job.status === "idle") { break; }
+      await new Promise((res) => setTimeout(res, 400));
+    }
+  } catch (e) {
+    toast("状态获取失败：" + e.message, "err");
+    $("#btnRun").disabled = false;
+  } finally {
+    S.polling = false;
+  }
+}
+
+function showProg(v) { $("#prog").classList.toggle("show", v); }
+function setProgress(job) {
+  if (!job) return;
+  const total = job.total || 0, done = job.done || 0;
+  const pct = total > 0 ? Math.min(100, (done / total) * 100) : (job.status === "done" ? 100 : 0);
+  $("#bar").style.width = pct.toFixed(1) + "%";
+  $("#spin").style.display = job.status === "running" ? "" : "none";
+  const parts = [];
+  parts.push(`<b>${job.phase || "…"}</b>`);
+  if (total > 0) parts.push(`${done} / ${total}`);
+  if (job.message) parts.push(job.message);
+  if (job.elapsed) parts.push(`用时 ${job.elapsed}s`);
+  $("#progTxt").innerHTML = parts.join(" · ");
+}
+function bannerOk(msg) {
+  const b = $("#banner");
+  b.className = "banner show ok";
+  b.textContent = "✓ " + msg;
+  clearTimeout(bannerOk._t);
+  bannerOk._t = setTimeout(() => { b.className = "banner"; }, 8000);
+}
+function bannerErr(msg) {
+  const b = $("#banner");
+  b.className = "banner show err";
+  b.textContent = "⚠ " + msg;
+}
+
+/* ---------------- 渲染 ---------------- */
+function visibleItems() {
+  let arr = S.items.slice();
+  const f = S.filter;
+  if (f === "selected") arr = arr.filter((x) => x.verdict === "selected");
+  else if (f === "candidate") arr = arr.filter((x) => x.verdict === "candidate");
+  else if (f === "duplicate") arr = arr.filter((x) => x.verdict === "duplicate");
+  else if (f === "error") arr = arr.filter((x) => x.verdict === "error");
+  if (S.grade) arr = arr.filter((x) => x.grade === S.grade);
+  if (S.q) {
+    const q = S.q.toLowerCase();
+    arr = arr.filter((x) => (x.name || "").toLowerCase().includes(q) || (x.rel || "").toLowerCase().includes(q));
+  }
+  if (S.sort === "score") arr.sort((a, b) => (b.score - a.score) || a.name.localeCompare(b.name));
+  else if (S.sort === "time") arr.sort((a, b) => (b.mtime - a.mtime));
+  else arr.sort((a, b) => a.name.localeCompare(b.name, "zh"));
+  return arr;
+}
+
+function render() {
+  const all = S.items;
+  const sel = all.filter((x) => x.verdict === "selected").length;
+  const dup = all.filter((x) => x.verdict === "duplicate").length;
+  const bad = all.filter((x) => x.verdict === "error").length;
+  const s = S.summary || {};
+  $("#stats").innerHTML =
+    `共 <b>${all.length}</b> 张` +
+    ` <span class="sel">已选 <b>${sel}</b></span>` +
+    (dup ? ` <span class="dup">重复 <b>${dup}</b></span>` : "") +
+    (bad ? ` <span class="bad">坏图 <b>${bad}</b></span>` : "") +
+    (s.elapsed_sec ? ` · 用时 ${s.elapsed_sec}s` : "");
+
+  const arr = visibleItems();
+  const grid = $("#grid");
+  const show = arr.slice(0, S.limit);
+  if (!show.length) {
+    grid.innerHTML = `<div class="empty"><h3>没有符合条件的图片</h3>
+      <p>换个筛选条件，或重新分析。</p></div>`;
+    $("#btnExport").disabled = true;
+    $("#btnReport").disabled = true;
+    return;
+  }
+  grid.innerHTML = show.map((it, i) => cardHTML(it, i)).join("");
+  $("#btnExport").disabled = false;
+  $("#btnReport").disabled = false;
+}
+
+function cardHTML(it, i) {
+  const cls = ["card"];
+  if (it.verdict === "selected") cls.push("sel");
+  if (it.verdict === "duplicate") cls.push("dup");
+  if (it.verdict === "error") cls.push("bad");
+  const dims = it.scores || {};
+  const order = ["tech", "aesthetic", "content", "semantic"];
+  const colors = { tech: "#3ee0b5", aesthetic: "#b18cff", content: "#ffb020", semantic: "#ff7ab8" };
+  const bars = order.filter((k) => dims[k] !== undefined)
+    .map((k) => `<i style="--w:${dims[k]}%;--c:${colors[k]}" title="${k} ${dims[k]}"></i>`).join("");
+  const score = it.verdict === "error" ? "—" : it.score;
+  const tag = it.verdict === "duplicate"
+    ? `<div class="tag">重复</div>`
+    : (it.verdict === "error" ? `<div class="tag" style="color:var(--danger)">坏图</div>` : "");
+  const img = it.error
+    ? `<div class="noimg">读取失败<br>${(it.error || "").slice(0, 40)}</div>`
+    : `<img src="/api/thumb/${it.key}" loading="lazy" alt="" onerror="this.parentNode.innerHTML='<div class=\\'noimg\\'>缩略图失败</div>'">`;
+  return `<article class="${cls.join(" ")}" data-key="${it.key}" data-i="${i}" title="${escapeAttr(it.rel)}">
+    <div class="ph">${img}
+      <div class="gr ${it.grade}">${it.grade || ""}</div>${tag}
+      <div class="tick">✓</div>
+    </div>
+    <div class="meta">
+      <div class="name">${escapeHTML(it.name)}</div>
+      <div class="row">
+        <span class="score" style="color:${gradeColor[it.grade] || "var(--text)"}">${score}</span>
+        <span class="muted">${it.width ? it.width + "×" + it.height : ""}</span>
+      </div>
+      <div class="bars">${bars}</div>
+    </div>
+  </article>`;
+}
+
+const escapeHTML = (s) => String(s ?? "").replace(/[&<>"']/g,
+  (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const escapeAttr = (s) => escapeHTML(s).replace(/\n/g, " ");
+
+/* ---------------- 卡片交互 ---------------- */
+$("#grid").addEventListener("click", async (e) => {
+  const tick = e.target.closest(".tick");
+  const card = e.target.closest(".card");
+  if (!card) return;
+  const key = card.dataset.key;
+  const it = S.items.find((x) => x.key === key);
+  if (!it) return;
+  if (tick) { e.stopPropagation(); await toggleSelect(it); return; }
+  openLightbox(it);
+});
+
+async function toggleSelect(it) {
+  if (it.verdict === "error") { toast("坏图不能选中", "err"); return; }
+  let next;
+  if (it.verdict === "selected") next = "rejected";
+  else if (it.verdict === "duplicate") next = "selected";
+  else next = "selected";
+  try {
+    const r = await api("/api/select", { key: it.key, verdict: next });
+    if (!r.ok) { toast(r.error || "操作失败", "err"); return; }
+    it.verdict = next;
+    render();
+    if (S.lbKey === it.key) renderLightbox();
+  } catch (e) { toast("操作失败：" + e.message, "err"); }
+}
+
+/* ---------------- 筛选 / 排序 ---------------- */
+$("#chips").addEventListener("click", (e) => {
+  const c = e.target.closest(".chip");
+  if (!c) return;
+  S.filter = c.dataset.f;
+  S.limit = 240;
+  document.querySelectorAll("#chips .chip").forEach((x) => x.classList.toggle("on", x === c));
+  render();
+});
+$("#sort").addEventListener("change", (e) => { S.sort = e.target.value; S.limit = 240; render(); });
+$("#grade").addEventListener("change", (e) => { S.grade = e.target.value; S.limit = 240; render(); });
+$("#q").addEventListener("input", (e) => { S.q = e.target.value.trim(); S.limit = 240; render(); });
+
+/* 滚动加载更多 */
+window.addEventListener("scroll", () => {
+  if (!S.items.length) return;
+  const arr = visibleItems();
+  if (S.limit >= arr.length) return;
+  if (window.innerHeight + window.scrollY > document.body.offsetHeight - 700) {
+    S.limit += 240;
+    render();
+  }
+});
+
+/* ---------------- 预设 ---------------- */
+$("#presetSeg").addEventListener("click", (e) => {
+  const b = e.target.closest("button");
+  if (!b) return;
+  S.preset = b.dataset.v;
+  $("#presetSeg").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
+  localStorage.setItem("autopick.preset", S.preset);
+});
+
+/* ---------------- 灯箱 ---------------- */
+function openLightbox(it) {
+  S.lbKey = it.key;
+  $("#lb").classList.add("show");
+  document.body.style.overflow = "hidden";
+  renderLightbox();
+}
+function closeLightbox() {
+  $("#lb").classList.remove("show");
+  document.body.style.overflow = "";
+  S.lbKey = null;
+}
+function currentList() { return visibleItems(); }
+function renderLightbox() {
+  const it = S.items.find((x) => x.key === S.lbKey);
+  if (!it) { closeLightbox(); return; }
+  const list = currentList();
+  const idx = list.findIndex((x) => x.key === it.key);
+  $("#lbTitle").textContent = it.rel || it.name;
+  $("#lbImg").src = "/api/preview/" + it.key;
+  $("#lbCount").textContent = list.length ? `${idx + 1} / ${list.length} · ${it.name}` : it.name;
+  const isSel = it.verdict === "selected";
+  $("#lbToggle").textContent = isSel ? "取消选中" : "选中这张";
+  $("#lbToggle").className = "btn sm" + (isSel ? " ghost" : " primary");
+
+  const dims = it.scores || {};
+  const labels = { tech: "技术质量", aesthetic: "审美构图", content: "内容质量", semantic: "语义匹配" };
+  const colors = { tech: "#3ee0b5", aesthetic: "#b18cff", content: "#ffb020", semantic: "#ff7ab8" };
+  const dimHTML = Object.keys(labels).filter((k) => dims[k] !== undefined).map((k) =>
+    `<div class="dim">
+       <div class="lab"><span>${labels[k]}</span><span>${dims[k]}</span></div>
+       <div class="tr"><i style="width:${Math.max(1, dims[k])}%;background:${colors[k]}"></i></div>
+     </div>`).join("") || `<div class="muted">纯离线模式（无 AI 维度）</div>`;
+
+  const vmap = { selected: "已选中", candidate: "待定", rejected: "已淘汰", duplicate: "重复", error: "坏图" };
+  const rows = [
+    ["分数", `<b style="color:${gradeColor[it.grade] || "#fff"}">${it.score}</b> / 等级 ${it.grade || "—"}`],
+    ["状态", vmap[it.verdict] || it.verdict],
+    ["尺寸", it.width ? `${it.width}×${it.height}` : "—"],
+    ["大小", fmtSize(it.size)],
+    ["格式", it.fmt || "—"],
+    ["拍摄时间", fmtTime(it.mtime)],
+  ];
+  if (it.duplicate_of) rows.push(["重复于", escapeHTML(it.duplicate_of.split(/[\\/]/).pop())]);
+  if (it.ai_scene) rows.push(["AI 场景", escapeHTML(it.ai_scene)]);
+  if (it.reasons && it.reasons.length) rows.push(["提示", escapeHTML(it.reasons.join("；"))]);
+
+  $("#lbSide").innerHTML = `
+    <h4>评分明细</h4>
+    ${dimHTML}
+    <h4 style="margin-top:20px">文件信息</h4>
+    ${rows.map(([k, v]) => `<div class="kv"><span>${k}</span><span>${v}</span></div>`).join("")}
+    <h4 style="margin-top:20px">路径</h4>
+    <div class="muted" style="word-break:break-all;font-size:12px">${escapeHTML(it.path)}</div>`;
+}
+function lbStep(d) {
+  const list = currentList();
+  if (!list.length) return;
+  let idx = list.findIndex((x) => x.key === S.lbKey);
+  idx = (idx + d + list.length) % list.length;
+  S.lbKey = list[idx].key;
+  renderLightbox();
+}
+$("#lbClose").onclick = closeLightbox;
+$("#lbToggle").onclick = async () => {
+  const it = S.items.find((x) => x.key === S.lbKey);
+  if (it) await toggleSelect(it);
+};
+$("#lbPrev").onclick = () => lbStep(-1);
+$("#lbNext").onclick = () => lbStep(1);
+$("#lbPrevTop").onclick = () => lbStep(-1);
+$("#lbNextTop").onclick = () => lbStep(1);
+$("#lbImg").onclick = (e) => { e.stopPropagation(); };
+
+document.addEventListener("keydown", (e) => {
+  if (!$("#lb").classList.contains("show")) return;
+  if (e.key === "Escape") closeLightbox();
+  else if (e.key === "ArrowLeft") lbStep(-1);
+  else if (e.key === "ArrowRight") lbStep(1);
+  else if (e.key === " ") { e.preventDefault(); $("#lbToggle").click(); }
+});
+
+/* ---------------- 按钮 ---------------- */
+$("#btnRun").onclick = doAnalyze;
+$("#btnOpts").onclick = () => $("#opts").classList.toggle("open");
+$("#btnBrowse").onclick = async () => {
+  toast("正在打开文件夹选择框…");
+  try {
+    const r = await api("/api/browse", { initial: $("#src").value.trim() });
+    if (r.ok && r.path) { $("#src").value = r.path; toast("已选择：" + r.path, "ok"); }
+    else if (r.ok) toast("没有选择文件夹");
+    else toast(r.error || "打开失败", "err");
+  } catch (e) { toast("打开失败：" + e.message, "err"); }
+};
+$("#btnExport").onclick = async () => {
+  const n = S.items.filter((x) => x.verdict === "selected").length;
+  if (!n) { toast("还没有选中的图片", "err"); return; }
+  if (!confirm(`把当前选中的 ${n} 张复制到输出目录的 selected/ ？`)) return;
+  toast("正在导出…");
+  try {
+    const r = await api("/api/export", { mode: "copy" });
+    if (r.ok) {
+      const extra = r.removed ? `，清掉旧文件 ${r.removed} 张` : "";
+      toast(`已导出 ${r.count} 张 → ${r.dest}${extra}`, "ok");
+    }
+    else toast(r.error || "导出失败", "err");
+  } catch (e) { toast("导出失败：" + e.message, "err"); }
+};
+$("#btnReport").onclick = async () => {
+  try {
+    const r = await api("/api/report", {});
+    if (r.ok) toast("报告已生成：" + r.path, "ok");
+    else toast(r.error || "生成失败", "err");
+  } catch (e) { toast("生成失败：" + e.message, "err"); }
+};
+$("#btnOpenOut").onclick = async () => {
+  try {
+    const r = await api("/api/open", {});
+    toast(r.ok ? "已打开输出目录" : "还没生成输出目录", r.ok ? "ok" : "err");
+  } catch (e) { toast("打开失败：" + e.message, "err"); }
+};
+
+/* ---------------- 初始化 ---------------- */
+(function init() {
+  const lastSrc = localStorage.getItem("autopick.src") || "";
+  if (lastSrc) $("#src").value = lastSrc;
+  const p = localStorage.getItem("autopick.preset");
+  if (p) {
+    S.preset = p;
+    $("#presetSeg").querySelectorAll("button").forEach((b) =>
+      b.classList.toggle("on", b.dataset.v === p));
+  }
+  // 如果服务端已有结果（刷新页面），直接接管
+  api("/api/state?full=1").then((r) => {
+    S.job = r.job; S.summary = r.summary || {};
+    if (r.job.status === "running") { $("#btnRun").disabled = true; showProg(true); setProgress(r.job); poll(); }
+    else if (r.items && r.items.length) {
+      S.items = r.items; S.analyzed = true; render();
+      if (r.job.status === "done") bannerOk("上次分析结果已载入：" + (r.job.message || ""));
+    }
+  }).catch(() => {});
+})();
+</script>
+</body>
+</html>
