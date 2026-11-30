@@ -6,7 +6,7 @@ compatibility: 需要 Python 3.10+ 与 numpy、Pillow（本机 DSH 捆绑 Python
 metadata:
   author: 天天
   version: "0.1.0"
-  repo: C:\Users\life2\Documents\deepseek-harness\default-workspace\autopick
+  repo: https://github.com/CodeVoyagerht/autopick
 ---
 
 # 挑图 autopick
@@ -153,6 +153,7 @@ Start-Process -FilePath $web -WindowStyle Hidden
 选中规则：非重复、非坏图、`final_score ≥ min-score`（默认 60），其余进 `rejected` 并写原因。
 等级统计（S/A/B/C/D 各几张）覆盖**全部扫描图**，含重复图和淘汰图；控制台/网页的 top 榜只列非重复、非坏图，所以「S 级 3 张」但榜单只出现 2 张是正常的。`report.csv` 里重复图的 `rank=0` 表示不参与排名。
 去重：dHash 汉明距离 ≤ 8 且尺寸比 ≥ 0.5 归为一组，组内留综合分最高的一张；纯色/低细节图再用 16×16 灰度指纹二次校验，避免白图黑图误判成重复。**同一张图的不同曝光/对比度/白平衡版本也算重复**——实测提亮 35% 后哈希距离会到 11 位，靠指纹的结构相似度捞回同一组。所以「同构图调了曝光的备选」只会留一张；要两张都留得自己从源目录另存。
+分组是**星型聚类**不是传递闭包（A 像 B、B 像 C 不会把 A/C 并成一组，否则连拍里隔着几张相似图会把整批几百张串成一组）；代价是某张图如果和组中心不像，会单独留在结果里（宁可多留不可漏图）。
 
 **RAW 支持（摄影师素材常有）**：`.cr2 .cr3 .nef .arw .dng .raf .orf .rw2 .pef .srw .3fr .fff .mrw .x3f .r3d .iiq` 等直接扫，不转格式。程序从 RAW 里抠相机内嵌的 JPEG 预览评分（不用装 rawpy/exiftool）。**同名 RAW+JPG 自动配对**：`IMG_0001.CR3` + `IMG_0001.JPG` 算一张、用 JPG 评分，报告格式标签显示 `JPG+CR3`；只有 RAW 时用自己的预览评分（标签 `CR3`）。`--no-raw-pair` 关闭配对；`--copy-raw` 才会把精选图的 RAW 原件一起复制到 `selected\`（默认不复制，RAW 一张几十 MB，agent 场景尤其别默认开）。**按格式单独挑**：`--only-raw` 只扫 RAW（不配对、每张独立按预览评分）、`--only-jpg` 只扫 `.jpg/.jpeg`，两者互斥；用户说「只看 RAW / 只要 JPG」时用这两个开关，别用 `--include`（`--include` 是额外追加，不会排除别的格式）。预览是相机 8-bit JPEG，可能带机内风格、大光比时可能已过曝——挑图够用，精修请回 RAW。
 
