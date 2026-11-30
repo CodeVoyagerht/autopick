@@ -134,6 +134,16 @@ _AESTHETIC_WEIGHTS: dict[str, float] = {
     "contrast": 0.15,
 }
 
+# 关于「画面杂乱度」为什么没有做成评分维度（实测记录，别再试一遍）：
+#   试过两个指标都不成立——
+#   1) 显著图能量集中度（top 25% 网格占总能量比例）：合成图干净 1.00 / 杂乱 0.84-0.95，
+#      真实照片 0.72-0.96，区分度不足；
+#   2) 背景显著能量占比：真实照片 0.385-0.881（货架陈列 0.881、雕像风景 0.582），
+#      跨度大到无法定阈值。
+#   更根本的问题：杂乱彩色背景会抬高对比度（12 → 35-47），contrast 加分会盖过
+#   saliency 掉分的部分，导致「越乱分越高」。要做准必须理解画面内容（语义），
+#   纯几何统计做不到。集中度仍留在 detail.saliency_concentration 里供排查用。
+
 
 def _piecewise(x: float, points: list[tuple[float, float]]) -> float:
     """在升序锚点上做分段线性插值，两端取端点值。"""
@@ -210,6 +220,29 @@ def _saliency_map(arr: np.ndarray, gray: np.ndarray) -> np.ndarray:
     return np.asarray(im, dtype=np.float32) / _SAL_SCALE
 
 
+def _fill_holes(mask: np.ndarray) -> np.ndarray:
+    """把二值 mask 里被围住的孔洞填上（返回填充后的主体区域）。
+
+    做法：逐行取每行首个/末个命中格之间的全部格子，再逐列做一遍。主体大致是凸的
+    时候这等价于孔洞填充，且是 O(h·w) 的 numpy 扫描（256 长边约 1ms），比逐格
+    BFS 快一个数量级。
+
+    为什么需要：显著图只对**边缘**敏感——均匀大主体内部没有梯度，减背景均值后
+    接近 0，只有轮廓一圈是亮的。直接数「显著值过半的格子」只会数到轮廓，把
+    占画面 70% 的主体算成 5-10%，subject_ratio 因此被系统性高估。
+    """
+    filled = mask.copy()
+    for y in range(mask.shape[0]):
+        idx = np.flatnonzero(mask[y])
+        if idx.size >= 2:
+            filled[y, idx[0]:idx[-1] + 1] = True
+    for x in range(filled.shape[1]):
+        idx = np.flatnonzero(filled[:, x])
+        if idx.size >= 2:
+            filled[idx[0]:idx[-1] + 1, x] = True
+    return filled
+
+
 def _saliency_metrics(sm: np.ndarray, grid: int) -> dict[str, float]:
     """从平滑显著图提取质心 / 熵 / 主体占比 / 突出程度 / 显著性分数。"""
     h, w = sm.shape
@@ -217,8 +250,8 @@ def _saliency_metrics(sm: np.ndarray, grid: int) -> dict[str, float]:
     b = max(0, min(b, (min(h, w) - 3) // 2))
 
     empty: dict[str, float] = {
-        "cx": 0.5, "cy": 0.5, "entropy": 0.0, "subject_pct": 0.0,
-        "prominence": 0.0, "saliency": 0.0,
+        "cx": 0.5, "cy": 0.5, "entropy": 0.0, "concentration": 0.0,
+        "subject_pct": 0.0, "prominence": 0.0, "saliency": 0.0,
     }
     if h < 3 or w < 3:
         return empty
@@ -252,6 +285,11 @@ def _saliency_metrics(sm: np.ndarray, grid: int) -> dict[str, float]:
         return empty
     norm = np.clip(focus / fp, 0.0, 1.0) ** _SAL_SHARPEN
 
+    # 主体占比：在原始分辨率上二值化再填补内部。16×16 网格太粗，均匀大主体在网格上
+    # 只剩薄薄一圈边，直接数格子会把占画面 70% 的主体算成 5-10%（见 _fill_holes）。
+    mask = norm >= 0.5
+    subject_pct = float(_fill_holes(mask).mean()) if mask.any() else 0.0
+
     im = Image.fromarray((norm * 255.0).astype(np.uint8))
     im = im.resize((grid, grid), Image.BILINEAR)
     g = np.asarray(im, dtype=np.float32) / 255.0
@@ -273,11 +311,18 @@ def _saliency_metrics(sm: np.ndarray, grid: int) -> dict[str, float]:
         entropy = float(-(p[nz] * np.log(p[nz])).sum() / math.log(float(grid * grid)))
     entropy = min(1.0, max(0.0, entropy))
 
+    # 能量集中度（top 25% 格子占总能量）：只作为 detail 里的排查参考，
+    # 不进评分——实测它区分不了「背景杂乱」和「画面内容本身复杂」。
+    flat = np.sort(g.ravel())[::-1]
+    top_n = max(1, int(flat.size * 0.25))
+    concentration = float(flat[:top_n].sum() / (total + 1e-9))
+
     return {
         "cx": min(1.0, max(0.0, cx)),
         "cy": min(1.0, max(0.0, cy)),
         "entropy": entropy,
-        "subject_pct": float((g >= 0.5).mean()),
+        "concentration": min(1.0, max(0.0, concentration)),
+        "subject_pct": subject_pct,
         "prominence": prominence,
         "saliency": saliency,
     }
@@ -472,6 +517,7 @@ def _empty_result(record: ImageRecord) -> dict[str, Any]:
             "sat_mean": 0.0,
             "is_mono": False,
             "saliency_entropy": 0.0,
+            "saliency_concentration": 0.0,
             "subject_pct": 0.0,
             "prominence": 0.0,
             "horizon_tilt": 0.0,
@@ -590,6 +636,7 @@ def analyze(record: ImageRecord, img: "Any", cfg: Config) -> dict[str, Any]:
             "sat_mean": round(sat_mean, 4),
             "is_mono": is_mono,
             "saliency_entropy": round(metrics["entropy"], 4),
+            "saliency_concentration": round(float(metrics.get("concentration", 0.0)), 4),
             "subject_pct": round(subject_pct, 4),
             "prominence": round(metrics["prominence"], 4),
             "horizon_tilt": round(horizon_tilt, 1),

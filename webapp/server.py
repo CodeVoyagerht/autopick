@@ -174,6 +174,9 @@ def run_job(opts: dict) -> None:
         cfg.keep_structure = bool(opts.get("keep_structure", True))
         cfg.raw_pair = bool(opts.get("raw_pair", True))
         cfg.copy_raw = bool(opts.get("copy_raw", False))
+        dedupe_mode = (opts.get("dedupe_mode") or "").strip().lower()
+        if dedupe_mode in ("conservative", "balanced", "aggressive"):
+            cfg.dedupe_mode = dedupe_mode
         only_fmt = (opts.get("only_fmt") or "").strip().lower()
         if only_fmt in ("raw", "jpg"):
             cfg.only_fmt = only_fmt
@@ -192,6 +195,12 @@ def run_job(opts: dict) -> None:
         except (TypeError, ValueError):
             cfg.min_score = 60.0
         cfg.enforce_min_score = bool(opts.get("enforce_min", True))
+        keep_pct = opts.get("keep_pct")
+        try:
+            cfg.keep_pct = float(keep_pct) if keep_pct not in (None, "") else 0.0
+        except (TypeError, ValueError):
+            cfg.keep_pct = 0.0
+        cfg.auto_threshold = bool(opts.get("auto_threshold", False))
         jobs = int(opts.get("jobs") or 0)
         cfg.jobs = jobs
 

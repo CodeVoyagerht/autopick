@@ -51,6 +51,18 @@ _RESAMPLE = Image.Resampling.BILINEAR if hasattr(Image, "Resampling") else Image
 #: 尺寸比低于该值视为“不同取景/裁剪”，不合并。
 _MIN_SIZE_RATIO = 0.5
 
+#: ---- 去重严格程度三档（`cfg.dedupe_mode`）----
+#: conservative：只并「几乎一模一样」的（汉明距离 <=4 位、指纹 RMSE <=12），
+#:               不合并曝光/白平衡变体。适合「每张都想自己看一遍」的场景。
+#: balanced（默认）：汉明距离 <= 阈值 + 曝光变体结构兜底（当前行为）。
+#: aggressive：阈值再放宽 4 位，曝光/对比度变体的容差也放大。适合「连拍几百张
+#:             只想留最好的那张」。
+_CONSERVATIVE_MAX_BITS = 4
+_CONSERVATIVE_RMSE_MAX = 12.0
+_CONSERVATIVE_MEAN_DIFF_MAX = 12.0
+_AGGRESSIVE_EXTRA_BITS = 4
+_AGGRESSIVE_RMSE_HARD_MAX = 150.0
+
 #: 16x16 灰度指纹（二次校验）参数：行优先展平后长度 256，取值 0-255。
 _FP_SIDE = 16
 _FP_LEN = _FP_SIDE * _FP_SIDE
@@ -94,6 +106,15 @@ _PAIR_CHUNK = 128
 
 #: 桶内成员数达到该值才用 numpy 批量算（小桶用纯 Python 更快）。
 _NP_MIN_BUCKET = 8
+
+#: ---- 组内色偏离群（连拍择优防偏色）----
+#: 连拍几秒内相机的自动白平衡几乎不变，所以同一相似组里多数帧的 R/G、B/G
+#: 应该很接近；明显偏离中位数的那张多半是白平衡失误（或后期改过色）。
+#: 单张图不判断——单张分不清「白平衡错」和「场景本来就暖」（日落、蓝调）。
+#: 只惩罚分数，不直接排除：整组都偏色时中位数也偏，不会误伤。
+_CAST_OUTLIER_DEV = 0.12      # R/G 或 B/G 偏离组内中位数超过该值算离群
+_CAST_OUTLIER_GAIN = 12.0     # 每偏离 1.0 扣多少分
+_CAST_OUTLIER_MAX = 6.0       # 单张最多扣多少分
 
 
 # --------------------------------------------------------------------------- #
@@ -254,7 +275,24 @@ def _fingerprint_same_structure(a: ImageRecord, b: ImageRecord) -> bool:
     return corr >= _FP_STRONG_CORR and norm_rmse <= _FP_STRONG_NORM_RMSE
 
 
-def _fingerprint_duplicate(a: ImageRecord, b: ImageRecord) -> bool:
+def _structure_conflict(shape: tuple[float, float, float, float] | None, rmse: float) -> bool:
+    """RMSE 很小、但两张图的「结构」完全对不上时，视为不同图。
+
+    典型场景：两张不同的随机噪点图，平均后端都趋近同一个灰度，RMSE 只有 1 左右，
+    但相关性接近 0 —— 不能因为 RMSE 小就合并。
+    """
+    if shape is None:
+        return False
+    _norm_rmse, corr, std_a, std_b = shape
+    return (
+        std_a >= _FP_FLAT_STD
+        and std_b >= _FP_FLAT_STD
+        and corr < _FP_CONFLICT_CORR
+        and rmse > _FP_CONFLICT_RMSE
+    )
+
+
+def _fingerprint_duplicate(a: ImageRecord, b: ImageRecord, mode: str = "balanced") -> bool:
     """二次校验：16x16 灰度指纹是否“看起来是同一张图”。
 
     分两条路：
@@ -263,7 +301,8 @@ def _fingerprint_duplicate(a: ImageRecord, b: ImageRecord) -> bool:
        但如果两张都有明显结构、相关性却很低，说明是被平均后端均趋近灰的
        不同纹理（随机噪点、密集细节），不能因为 RMSE 小就合并。
     2. **曝光/对比度/白平衡变体**（RMSE 超限但不超过 120、结构 z-score 后
-       高度一致）：同一张图调亮调暗、加对比度、偏色后结构不变，视为重复。
+       高度一致）：同一张图调亮调暗、加对比度、偏色后结构不变，视为重复
+       （``mode="conservative"`` 时不做这一步）。
 
     任一记录缺 ``fingerprint``、长度非法或为纯色（std=0）时退回纯 hash 判据。
     """
@@ -271,23 +310,21 @@ def _fingerprint_duplicate(a: ImageRecord, b: ImageRecord) -> bool:
     if stats is None:
         return True
     rmse, mean_diff = stats
+    shape = _fingerprint_shape(a, b)
+
+    if mode == "conservative":
+        # 保守档：只认同曝光、几乎一模一样的；不做曝光变体合并
+        if rmse > _CONSERVATIVE_RMSE_MAX or mean_diff > _CONSERVATIVE_MEAN_DIFF_MAX:
+            return False
+        return not _structure_conflict(shape, rmse)
 
     if rmse <= _FP_RMSE_MAX and mean_diff <= _FP_MEAN_DIFF_MAX:
-        shape = _fingerprint_shape(a, b)
-        if shape is not None:
-            _norm_rmse, corr, std_a, std_b = shape
-            if (
-                std_a >= _FP_FLAT_STD
-                and std_b >= _FP_FLAT_STD
-                and corr < _FP_CONFLICT_CORR
-                and rmse > _FP_CONFLICT_RMSE
-            ):
-                return False
-        return True
+        return not _structure_conflict(shape, rmse)
 
-    if rmse > _FP_RMSE_HARD_MAX:
+    # 曝光/对比度/白平衡变体路径
+    hard_max = _AGGRESSIVE_RMSE_HARD_MAX if mode == "aggressive" else _FP_RMSE_HARD_MAX
+    if rmse > hard_max:
         return False
-    shape = _fingerprint_shape(a, b)
     if shape is None:
         return False
     norm_rmse, corr, std_a, std_b = shape
@@ -326,15 +363,24 @@ def _pair_duplicate(a: ImageRecord, b: ImageRecord, dist: int, cfg: Config) -> b
         return False
 
     threshold = int(cfg.hamming_threshold) + (_TIME_BONUS_BITS if within_window else 0)
+    mode = getattr(cfg, "dedupe_mode", "balanced")
+    if mode == "conservative":
+        threshold = min(threshold, _CONSERVATIVE_MAX_BITS)
+    elif mode == "aggressive":
+        threshold += _AGGRESSIVE_EXTRA_BITS
+
     if dist > threshold:
         # 结构兜底：大幅提亮/压暗会让 dHash 位翻转、距离超过阈值，
         # 但指纹 z-score 后高度同构时仍应视为同一张图的曝光变体。
+        # 保守档不做这个兜底（用户明确要求「只并几乎一样的」）。
+        if mode == "conservative":
+            return False
         if dist <= threshold + _FP_STRUCT_EXTRA_BITS and _fingerprint_same_structure(a, b):
             return True
         return False
 
     # 二次校验：排除 dHash 碰撞（纯色/低细节图），缺指纹则放行
-    return _fingerprint_duplicate(a, b)
+    return _fingerprint_duplicate(a, b, mode)
 
 
 def _band_slices(nbits: int, count: int) -> list[tuple[int, int]]:
@@ -622,13 +668,45 @@ def _pick_winner_key(rec: ImageRecord, score_attr: str) -> tuple[float, float, i
     return (score, tech, int(rec.size or 0))
 
 
+def _cast_outlier_penalties(members: list[ImageRecord]) -> dict[int, float]:
+    """组内色偏离群者的最终分惩罚（下标 -> 扣分）。
+
+    物理依据：连拍几秒内自动白平衡基本不变，同组多数帧的 ``R/G``、``B/G``
+    应当一致；明显偏离中位数的那张通常是白平衡失误。组内不足 3 张、或记录
+    缺 ``color_ratio`` 时不做判断（宁可漏判，不可误伤）。
+    """
+    rows: list[tuple[int, float, float]] = []
+    for i, rec in enumerate(members):
+        cr = getattr(rec, "color_ratio", None)
+        if not cr:
+            continue
+        rg, bg = float(cr[0]), float(cr[1])
+        if rg <= 0.0 or bg <= 0.0:
+            continue
+        rows.append((i, rg, bg))
+    if len(rows) < 3:
+        return {}
+    rg_sorted = sorted(r[1] for r in rows)
+    bg_sorted = sorted(r[2] for r in rows)
+    mid = len(rows) // 2
+    rg_med = rg_sorted[mid]
+    bg_med = bg_sorted[mid]
+    out: dict[int, float] = {}
+    for i, rg, bg in rows:
+        dev = max(abs(rg - rg_med), abs(bg - bg_med))
+        if dev > _CAST_OUTLIER_DEV:
+            out[i] = min(_CAST_OUTLIER_MAX, (dev - _CAST_OUTLIER_DEV) * _CAST_OUTLIER_GAIN)
+    return out
+
+
 def resolve_duplicates(
     records: list[ImageRecord], groups: list[list[ImageRecord]], score_attr: str = "final_score"
 ) -> int:
     """组内择优：保留 ``score_attr`` 最高的一张，其余标记为重复。
 
     择优顺序：``score_attr`` 高者胜 → 平局比 ``scores['tech']``（清晰度）→ 再平局
-    比文件字节数（``size``）大者胜。
+    比文件字节数（``size``）大者胜。组内白平衡明显跑偏的成员按
+    :func:`_cast_outlier_penalties` 扣分后再比，避免连拍里选出一张偏色图。
 
     对每个长度 >= 2 的组（组 id 依次为 ``g1``、``g2``...）：
       - 胜者：保留原 verdict，写入 ``group_id``；
@@ -648,16 +726,25 @@ def resolve_duplicates(
             continue
         group_no += 1
         group_id = f"g{group_no}"
-        winner = max(members, key=lambda rec: _pick_winner_key(rec, score_attr))
+        penalties = _cast_outlier_penalties(members)
 
-        for rec in members:
+        def _adj_key(idx: int, rec: ImageRecord) -> tuple[float, float, int]:
+            key = list(_pick_winner_key(rec, score_attr))
+            key[0] -= penalties.get(idx, 0.0)
+            return (key[0], key[1], key[2])
+
+        winner_idx, winner = max(list(enumerate(members)), key=lambda p: _adj_key(*p))
+
+        for idx, rec in enumerate(members):
             rec.group_id = group_id
-            if rec is winner:
+            if idx == winner_idx:
                 rec.duplicate_of = None
                 continue
             rec.verdict = "duplicate"
             rec.duplicate_of = winner.path
             reason = f"重复：保留 {winner.rel or winner.name or winner.path}"
+            if idx in penalties and penalties[idx] > 0:
+                reason += "（本张白平衡偏离同组多数帧，已降权）"
             if reason not in rec.reasons:
                 rec.reasons.append(reason)
             marked += 1

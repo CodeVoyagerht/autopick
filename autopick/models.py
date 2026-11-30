@@ -36,6 +36,9 @@ class ImageRecord:
     # 16x16 灰度指纹（0-255，行优先展平，长度 256）；用于去重的二次校验，
     # 解决纯色/低细节图 dHash 全 0 导致的误判。由 cli 分析阶段填充。
     fingerprint: list[float] | None = None
+    # 全图 R/G、B/G 通道均值比（灰世界色偏）。去重时用来识别「连拍组里
+    # 白平衡明显跑偏的那一张」，避免组内择优选出偏色图。由 cli 分析阶段填充。
+    color_ratio: tuple[float, float] | None = None
 
     # ---- 评分与结论（scoring.py 填充） ----
     scores: dict[str, float] = field(default_factory=dict)  # {'tech':..,'aesthetic':..,'content':..,'semantic':..}

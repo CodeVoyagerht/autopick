@@ -576,6 +576,112 @@ def test_planted_near_duplicates_found_at_scale() -> None:
     assert elapsed < 10.0, f"1000 张去重耗时 {elapsed:.2f}s，疑似退化为 O(n^2)"
 
 
+def test_star_clustering_does_not_chain_merge() -> None:
+    """A~B、B~C 相似但 A 与 C 不相似时，不能把 A/B/C 串成一组（星型聚类）。
+
+    纯并查集（传递闭包）会在这里把三张并成一组；实测真实批量数据里，几百张
+    连拍会被串成两个 300+ 张的巨型组，只选中极少数几张——那是灾难性的漏图。
+    """
+    cfg = Config()
+    a = 0
+    b = a ^ 0b111111                   # 与 A 距离 6（<= 阈值 8）
+    c = b ^ 0b111111_000000            # 与 B 距离 6，与 A 距离 12（> 阈值 8）
+    recs = [
+        _record("D:/photos/a.png", f"{a:016x}"),
+        _record("D:/photos/b.png", f"{b:016x}"),
+        _record("D:/photos/c.png", f"{c:016x}"),
+    ]
+    groups = dedupe.group_records(recs, cfg)
+    assert len(groups) == 2, f"链式相似不应串成一组：{_groups_of(groups)}"
+    assert sorted(len(g) for g in groups) == [1, 2], _groups_of(groups)
+
+
+def test_dedupe_mode_conservative_vs_balanced() -> None:
+    """三档去重严格程度：conservative 不并曝光变体，balanced/aggressive 并。"""
+    base = fixtures.make_scene(seed=11, size=512)
+    arr = np.asarray(base, dtype=np.float32)
+    bright = Image.fromarray(np.clip(arr * 1.35, 0, 255).astype(np.uint8))
+
+    def _n_groups(mode: str) -> int:
+        cfg = Config()
+        cfg.dedupe_mode = mode
+        recs = [
+            _fp_record("D:/photos/base.png", base, final_score=80.0),
+            _fp_record("D:/photos/bright.png", bright, final_score=76.0),
+        ]
+        return len(dedupe.group_records(recs, cfg))
+
+    assert _n_groups("conservative") == 2, "conservative 不应合并曝光变体"
+    assert _n_groups("balanced") == 1, "balanced 应合并曝光变体"
+    assert _n_groups("aggressive") == 1, "aggressive 应合并曝光变体"
+
+
+def test_dedupe_mode_config_validation() -> None:
+    """非法 dedupe_mode 在配置校验阶段被拒（扫描之前）。"""
+    from autopick import config as config_mod
+
+    cfg = Config()
+    cfg.dedupe_mode = "bogus"
+    try:
+        config_mod._validate(cfg)
+    except ValueError as exc:
+        assert "dedupe_mode" in str(exc), exc
+    else:
+        raise AssertionError("非法 dedupe_mode 应被拒绝")
+
+
+def _mk_rec(name: str, score: float, ratio: tuple[float, float] | None) -> "object":
+    from autopick.models import ImageRecord
+
+    rec = ImageRecord(path=name, name=name)
+    rec.final_score = score
+    rec.scores = {"tech": 80.0}
+    rec.color_ratio = ratio
+    return rec
+
+
+def test_cast_outlier_penalty_flips_winner() -> None:
+    """连拍组里白平衡跑偏的那张（分数略高）不该被选成最优。"""
+    normal = (1.00, 1.00)
+    members = [
+        _mk_rec("a.jpg", 72.0, normal),
+        _mk_rec("b.jpg", 72.0, normal),
+        _mk_rec("c.jpg", 72.0, normal),
+        _mk_rec("warm.jpg", 73.0, (1.25, 0.72)),  # 偏暖，色分被抬高
+    ]
+    penalties = dedupe._cast_outlier_penalties(members)
+    assert 3 in penalties and penalties[3] > 0.0, penalties
+    assert dedupe.resolve_duplicates(list(members), [list(members)]) == 3
+    winner = [r for r in members if r.verdict != "duplicate"][0]
+    assert winner.name == "a.jpg", f"应留下正常白平衡的，实际 {winner.name}"
+
+
+def test_cast_outlier_needs_enough_members() -> None:
+    """组内不足 3 张时不判断色偏（没有多数参照）。"""
+    members = [_mk_rec("a.jpg", 70.0, (1.0, 1.0)), _mk_rec("warm.jpg", 71.0, (1.3, 0.7))]
+    assert dedupe._cast_outlier_penalties(members) == {}
+
+
+def test_cast_outlier_all_shifted_no_penalty() -> None:
+    """整组都偏色（同一光源）时不惩罚——中位数本身也偏。"""
+    shifted = (1.20, 0.80)
+    members = [_mk_rec(f"{i}.jpg", 70.0 + i, shifted) for i in range(4)]
+    assert dedupe._cast_outlier_penalties(members) == {}
+
+
+def test_cast_outlier_penalty_is_capped() -> None:
+    """极端离群扣分有上限，不会把一张图扣成负分。"""
+    members = [
+        _mk_rec("a.jpg", 70.0, (1.0, 1.0)),
+        _mk_rec("b.jpg", 70.0, (1.0, 1.0)),
+        _mk_rec("c.jpg", 70.0, (1.0, 1.0)),
+        _mk_rec("bad.jpg", 70.0, (2.0, 0.4)),  # dev = 1.0
+    ]
+    penalties = dedupe._cast_outlier_penalties(members)
+    assert 3 in penalties
+    assert penalties[3] <= dedupe._CAST_OUTLIER_MAX + 1e-9, penalties
+
+
 if __name__ == "__main__":  # 便于单独运行：python tests/test_dedupe.py
     _failed = 0
     for _name, _fn in sorted(globals().items()):

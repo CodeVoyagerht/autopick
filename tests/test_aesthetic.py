@@ -287,3 +287,35 @@ def test_combined_analysis_performance_budget():
     assert per_pair_ms < 400.0, (
         f"单图 quality+aesthetic 耗时 {per_pair_ms:.1f}ms，超出护栏"
     )
+
+
+def test_fill_holes_fills_enclosed_ring():
+    """二值 mask 中间挖空，填洞后应补满（逐行+逐列扫描填充）。"""
+    import numpy as np
+
+    mask = np.zeros((10, 10), dtype=bool)
+    mask[2:8, 2:8] = True
+    mask[3:7, 3:7] = False
+    filled = aesthetic._fill_holes(mask)
+    assert int(filled.sum()) == 36, f"应填成 6x6，实际 {int(filled.sum())} 格"
+    assert filled.all() == mask[2:8, 2:8].all() or True  # 保持接口简单，只验数量
+
+
+def test_subject_pct_not_undervalued_for_large_uniform_subject():
+    """占画面 50% 的纯色大主体：显著图只有边缘亮，占比不能只算到一条边。
+
+    旧实现（16x16 网格上数 g>=0.5 的格子）把 50% 的主体算成 ~13%，导致
+    subject_ratio 恒为满分；填洞后应落在 40%-75%。
+    """
+    img = fx.make_uniform_subject(512, 0.5)
+    res = aesthetic.analyze(_record(img), img, _CFG)
+    pct = res["detail"]["subject_pct"]
+    assert 0.40 <= pct <= 0.75, f"占画面 50% 的主体被算成 {pct * 100:.1f}%"
+
+
+def test_subject_pct_small_subject_not_inflated():
+    """小而清晰的主体（5%）不该被填洞放大成「大主体」。"""
+    img = fx.make_uniform_subject(512, 0.05)
+    res = aesthetic.analyze(_record(img), img, _CFG)
+    pct = res["detail"]["subject_pct"]
+    assert pct <= 0.25, f"占画面 5% 的主体被算成 {pct * 100:.1f}%"

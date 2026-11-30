@@ -241,6 +241,17 @@
       <input id="topN" type="number" placeholder="不限" min="1" step="1">
     </div>
     <div class="field">
+      <label>只留最好的比例 <span class="hint">% 。留空 = 不限制；和「最多几张」同时给时谁更严用谁</span></label>
+      <input id="keepPct" type="number" placeholder="不限" min="0" max="100" step="1">
+    </div>
+    <div class="field">
+      <label>自动断崖 <span class="hint">分数明显掉队的那批自动淘汰</span></label>
+      <select id="optAuto">
+        <option value="0">关（按门槛分选）</option>
+        <option value="1">开（只留明显好的那批）</option>
+      </select>
+    </div>
+    <div class="field">
       <label>画面描述 <span class="hint">用于语义匹配（需要 AI）</span></label>
       <input id="desc" placeholder="例：户外草地上的小孩奔跑">
     </div>
@@ -282,6 +293,14 @@
       <select id="optCopyRaw">
         <option value="0">只复制 JPG/PNG</option>
         <option value="1">连 RAW 一起复制</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>去重严格程度 <span class="hint">连拍几百张时用激进</span></label>
+      <select id="optDedupe">
+        <option value="balanced">均衡（推荐）</option>
+        <option value="conservative">保守（只并几乎一样）</option>
+        <option value="aggressive">激进（连曝光变体一起并）</option>
       </select>
     </div>
   </div>
@@ -411,6 +430,8 @@ function readOpts() {
     preset: S.preset,
     min_score: $("#minScore").value,
     top: $("#topN").value,
+    keep_pct: $("#keepPct").value,
+    auto_threshold: $("#optAuto").value === "1",
     desc: $("#desc").value,
     out: $("#outDir").value,
     recursive: $("#recursive").value === "1",
@@ -418,6 +439,7 @@ function readOpts() {
     only_fmt: $("#optFmt").value,
     raw_pair: $("#optPair").value === "1",
     copy_raw: $("#optCopyRaw").value === "1",
+    dedupe_mode: $("#optDedupe").value,
   };
 }
 

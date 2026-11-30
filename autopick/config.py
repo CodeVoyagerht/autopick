@@ -50,6 +50,8 @@ class Config:
     hamming_threshold: int = 8     # <= 视为相似
     dedupe_time_window: float = 2.0   # 秒；拍摄时间在此窗口内才允许并入同组
     dedupe_require_time: bool = False  # True=时间窗是硬条件；False=仅作加分
+    # 去重严格程度：conservative=只并几乎相同的；balanced=默认；aggressive=连曝光/白平衡变体一起并
+    dedupe_mode: str = "balanced"
 
     # ---- 审美 ----
     saliency_grid: int = 16        # saliency 降采样网格
@@ -58,6 +60,8 @@ class Config:
     weights: dict[str, float] = field(default_factory=dict)  # 空 => DEFAULT_WEIGHTS
     min_score: float = 60.0        # 选中门槛
     top: int | None = None         # 只选前 N 张（仍受 min_score 约束，--no-min 可放开）
+    keep_pct: float = 0.0          # >0 时只保留分数最高的这一比例（0=不限）
+    auto_threshold: bool = False   # True 时自动找分数断崖，只留断崖之上
     enforce_min_score: bool = True
 
     # ---- AI（可选增强；不可用则自动降级为离线模式） ----
@@ -96,6 +100,7 @@ class Config:
 _EXECUTORS = ("process", "thread")
 _COPY_MODES = ("copy", "move", "link")
 _WEIGHT_KEYS = ("tech", "aesthetic", "content", "semantic")
+DEDUPE_MODES = ("conservative", "balanced", "aggressive")
 
 
 def _validate(cfg: Config) -> None:
@@ -122,6 +127,8 @@ def _validate(cfg: Config) -> None:
         raise bad(f"thumb_side 需要 >=16 的整数，收到 {cfg.thumb_side!r}")
     if cfg.top is not None and (not isinstance(cfg.top, int) or cfg.top < 1):
         raise bad(f"top 需要 >=1 的整数或 null，收到 {cfg.top!r}")
+    if not isinstance(cfg.keep_pct, (int, float)) or not (0 <= cfg.keep_pct <= 100):
+        raise bad(f"keep_pct 需要 0-100 的数值（0 表示不限），收到 {cfg.keep_pct!r}")
     if cfg.only_fmt not in (None, "raw", "jpg"):
         raise bad(f"only_fmt 只能是 null / 'raw' / 'jpg'，收到 {cfg.only_fmt!r}")
     if not isinstance(cfg.min_score, (int, float)) or not (0 <= cfg.min_score <= 100):
@@ -136,6 +143,10 @@ def _validate(cfg: Config) -> None:
         raise bad(f"hamming_threshold 需要 >=0 的整数，收到 {cfg.hamming_threshold!r}")
     if not isinstance(cfg.dedupe_time_window, (int, float)) or cfg.dedupe_time_window < 0:
         raise bad(f"dedupe_time_window 需要 >=0，收到 {cfg.dedupe_time_window!r}")
+    if cfg.dedupe_mode not in DEDUPE_MODES:
+        raise bad(
+            f"dedupe_mode 只能是 {' / '.join(DEDUPE_MODES)}，收到 {cfg.dedupe_mode!r}"
+        )
     if not isinstance(cfg.ai_max_images, int) or cfg.ai_max_images < 0:
         raise bad(f"ai_max_images 需要 >=0 的整数（0=全部），收到 {cfg.ai_max_images!r}")
     if not isinstance(cfg.ai_concurrency, int) or cfg.ai_concurrency < 1:

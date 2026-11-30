@@ -10,13 +10,31 @@
 """
 from __future__ import annotations
 
+import math
 import os
 import tempfile
 
 import numpy as np
-from PIL import Image, ImageFilter
+from PIL import Image, ImageDraw, ImageFilter
 
 RESAMPLING = Image.Resampling.LANCZOS
+
+
+def make_uniform_subject(size: int = 512, pct: float = 0.5) -> Image.Image:
+    """渐变背景 + 居中纯色圆形主体，主体面积约占画面 pct%（0-1）。
+
+    主体内部没有纹理，用来验证「显著图只抓到边缘、主体占比被低估」这类问题。
+    """
+    yy, xx = np.mgrid[0:size, 0:size].astype(np.float32)
+    bg = np.stack(
+        [190.0 + 25.0 * yy / size, 195.0 + 20.0 * xx / size, np.full_like(xx, 205.0)],
+        axis=-1,
+    )
+    im = _to_img(bg)
+    r = size * math.sqrt(max(pct, 0.0) / math.pi)
+    c = size / 2.0
+    ImageDraw.Draw(im).ellipse([c - r, c - r, c + r, c + r], fill=(170, 70, 55))
+    return im
 
 
 def _to_img(arr: np.ndarray) -> Image.Image:

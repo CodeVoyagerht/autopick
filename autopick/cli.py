@@ -32,6 +32,20 @@ from .util import ensure_dir, fmt_duration, load_image, log, setup_logging
 FINGERPRINT_GRID = 16  # 16x16 灰度指纹，去重时做二次校验
 
 
+def _color_ratio(img: Image.Image) -> tuple[float, float] | None:
+    """全图 R/G、B/G 通道均值比（灰世界色偏）。
+
+    去重时用它在「连拍组」里识别白平衡明显跑偏的那张——单张图不判断，
+    因为没法分清「白平衡错」和「场景本来就暖」。
+    """
+    try:
+        arr = np.asarray(img.convert("RGB"), dtype=np.float32)
+        mean = arr.reshape(-1, 3).mean(axis=0) + 1e-6
+        return (float(mean[0] / mean[1]), float(mean[2] / mean[1]))
+    except Exception:  # noqa: BLE001 - 辅助字段，失败不影响主流程
+        return None
+
+
 def _fingerprint(img) -> list[float]:
     """生成 16x16 灰度指纹（0-255，行优先），用于区分 dHash 无法区分的纯色/平涂图。"""
     small = img.convert("L").resize((FINGERPRINT_GRID, FINGERPRINT_GRID), Image.BILINEAR)
@@ -82,6 +96,7 @@ def analyze_one(path: str, cfg: Config) -> dict[str, Any]:
     except Exception as e:  # noqa: BLE001
         result["fingerprint"] = None
         result["fingerprint_error"] = f"指纹计算失败: {type(e).__name__}: {e}"
+    result["color_ratio"] = _color_ratio(loaded.image)
     return result
 
 
@@ -104,6 +119,7 @@ def _apply_result(rec: ImageRecord, res: dict[str, Any]) -> None:
     rec.aesthetic = res.get("aesthetic")
     rec.phash = res.get("phash")
     rec.fingerprint = res.get("fingerprint")
+    rec.color_ratio = res.get("color_ratio")
 
 
 # --------------------------------------------------------------------------- #
@@ -540,6 +556,11 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--out", "-o", default=None, help="输出目录（默认：源目录同级的 <目录名>_pick）")
     p.add_argument("--config", default=None, help="JSON 配置文件路径")
     p.add_argument("--top", type=_positive_int, default=None, help="最多选前 N 张（正整数）")
+    p.add_argument("--keep-pct", type=float, default=None,
+                   help="只选分数最高的这一比例（百分比，如 10 表示前 10%%）；"
+                        "和 --top 同时给时谁更严用谁")
+    p.add_argument("--auto-threshold", action="store_true",
+                   help="自动找分数断崖：只选明显好于其余的那批（分数连续时不切，全保留）")
     p.add_argument("--min-score", type=float, default=None, help="选中门槛分（默认 60）")
     p.add_argument("--no-min", action="store_true", help="不启用最低分门槛（只要进 top 就选）")
     p.add_argument("--desc", default=None, help="目标描述，用于 AI 语义匹配（如：户外草地上的小孩）")
@@ -558,6 +579,9 @@ def build_parser() -> argparse.ArgumentParser:
                    help="精选图有配对 RAW 时，把 RAW 原件也复制到 selected\\（默认不复制）")
     p.add_argument("--no-raw-pair", action="store_true",
                    help="不做 RAW+JPG 配对（默认同名 RAW/JPG 合并为一张，用 JPG 评分）")
+    p.add_argument("--dedupe", choices=["conservative", "balanced", "aggressive"], default=None,
+                   help="去重严格程度：conservative=只并几乎一模一样的；"
+                        "balanced=默认；aggressive=连曝光/白平衡变体一起并")
     fmt_grp = p.add_mutually_exclusive_group()
     fmt_grp.add_argument("--only-raw", action="store_true",
                          help="只扫相机 RAW（独立 RAW 按内嵌预览评分；不扫描 JPG）")
@@ -589,6 +613,10 @@ def _apply_args(cfg: Config, args: argparse.Namespace, src: str) -> None:
         cfg.out = os.path.join(parent, f"{base}_pick" if os.path.isdir(src_abs) else "autopick_out")
     if args.top is not None:
         cfg.top = args.top
+    if args.keep_pct is not None:
+        cfg.keep_pct = args.keep_pct
+    if args.auto_threshold:
+        cfg.auto_threshold = True
     if args.min_score is not None:
         cfg.min_score = args.min_score
     if args.no_min:
@@ -621,6 +649,8 @@ def _apply_args(cfg: Config, args: argparse.Namespace, src: str) -> None:
         cfg.copy_raw = True
     if args.no_raw_pair:
         cfg.raw_pair = False
+    if args.dedupe:
+        cfg.dedupe_mode = args.dedupe
     if args.only_raw:
         cfg.only_fmt = "raw"
     elif args.only_jpg:
