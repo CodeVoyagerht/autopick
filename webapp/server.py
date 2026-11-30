@@ -172,6 +172,11 @@ def run_job(opts: dict) -> None:
         cfg.copy_selected = bool(opts.get("copy_selected", False))  # 默认不复制，点「导出选中」才复制
         cfg.copy_mode = opts.get("copy_mode") or "copy"
         cfg.keep_structure = bool(opts.get("keep_structure", True))
+        cfg.raw_pair = bool(opts.get("raw_pair", True))
+        cfg.copy_raw = bool(opts.get("copy_raw", False))
+        only_fmt = (opts.get("only_fmt") or "").strip().lower()
+        if only_fmt in ("raw", "jpg"):
+            cfg.only_fmt = only_fmt
         cfg.desc = (opts.get("desc") or "").strip() or None
         cfg.ai_provider = opts.get("ai") or "auto"
         cfg.ai_max_images = int(opts.get("ai_max") or 0)
@@ -213,6 +218,10 @@ def run_job(opts: dict) -> None:
 
         records, skipped = scan_directory(src, cfg)
         if not records:
+            if cfg.only_fmt == "raw":
+                raise ValueError("这个文件夹里没有 RAW 文件（.cr2/.cr3/.nef/.arw/.dng 等）。把「只看格式」改成「全部格式」再试。")
+            if cfg.only_fmt == "jpg":
+                raise ValueError("这个文件夹里没有 .jpg/.jpeg 文件。把「只看格式」改成「全部格式」再试。")
             raise ValueError("没有找到图片。检查目录里是否有 jpg / png / webp 等文件，或路径是否选对。")
 
         with STATE.lock:
@@ -376,6 +385,7 @@ def record_to_item(rec: ImageRecord) -> dict:
         "width": rec.width,
         "height": rec.height,
         "fmt": rec.fmt,
+        "raw_path": rec.raw_path or "",
         "size": rec.size,
         "mtime": rec.mtime,
         "score": round(float(rec.final_score or 0), 1),

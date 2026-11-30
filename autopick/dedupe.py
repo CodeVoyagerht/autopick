@@ -538,17 +538,72 @@ def group_records(records: list[ImageRecord], cfg: Config) -> list[list[ImageRec
     max_distance = (
         max(0, int(cfg.hamming_threshold)) + _TIME_BONUS_BITS + _FP_STRUCT_EXTRA_BITS
     )
-    dsu = _DSU(len(usable))
+
+    # 星型聚类，而不是并查集的传递闭包：每个簇只有一个中心，新成员必须与中心
+    # **直接**相似才能并进来。纯传递闭包会把 A~B、B~C 串成 A/B/C 一组——实测 800
+    # 张互不相同的图被串成两个 300+ 张的巨型组，真实场景里几百张连拍同样会中招
+    # （A 和 Z 完全不像，却因为中间隔着 B、C… 被并成一张），那是灾难性的漏图。
+    leader: dict[int, int] = {}
+    members: dict[int, list[int]] = {}
+
+    def _hdist(x: int, y: int) -> int:
+        return int(values[x] ^ values[y]).bit_count()
+
+    seen: set[int] = set()
+
+    def _seen_ref(i: int, j: int) -> bool:
+        """候选对去重：同一对会在多个分段桶里重复产出，只处理一次。"""
+        key = (i << 32) | j
+        if key in seen:
+            return True
+        seen.add(key)
+        return False
+
     for i, j, dist in _iter_close_pairs(values, nbits, max_distance):
-        if dsu.find(i) == dsu.find(j):
+        if _seen_ref(i, j):
             continue
-        if _pair_duplicate(usable[i], usable[j], dist, cfg):
-            dsu.union(i, j)
+        li = leader.get(i, i)
+        lj = leader.get(j, j)
+        if li == lj:  # 已同簇：跳过（候选对会跨桶重复产出，先判它省掉重复计算）
+            continue
+        if not _pair_duplicate(usable[i], usable[j], dist, cfg):
+            continue
+        li = leader.get(i, i)
+        lj = leader.get(j, j)
+        if li == lj:
+            continue
+        if li == i and lj == j:
+            leader[j] = i
+            bucket = members.get(i)
+            if bucket is None:
+                members[i] = [i, j]
+            else:
+                bucket.append(j)
+            continue
+        if li == i:  # i 还没成簇，j 已有中心：i 必须与 j 的中心直接相似
+            if _pair_duplicate(usable[i], usable[lj], _hdist(i, lj), cfg):
+                leader[i] = lj
+                members[lj].append(i)
+            continue
+        if lj == j:  # j 还没成簇，i 已有中心：j 必须与 i 的中心直接相似
+            if _pair_duplicate(usable[j], usable[li], _hdist(j, li), cfg):
+                leader[j] = li
+                members[li].append(j)
+            continue
+        # 两个簇相遇：只有两个中心直接相似才合并（否则保持各自独立）
+        if not _pair_duplicate(usable[li], usable[lj], _hdist(li, lj), cfg):
+            continue
+        keep, drop = (li, lj) if li < lj else (lj, li)
+        for m in members[drop]:
+            leader[m] = keep
+        members[keep].extend(members[drop])
+        members[keep].sort()
+        del members[drop]
 
     groups: dict[int, list[ImageRecord]] = {}
     order: list[int] = []
     for i, rec in enumerate(usable):
-        root = dsu.find(i)
+        root = leader.get(i, i)
         bucket = groups.get(root)
         if bucket is None:
             groups[root] = [rec]

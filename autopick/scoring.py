@@ -6,6 +6,9 @@
 """
 from __future__ import annotations
 
+import os
+from typing import Any
+
 from .config import Config, GRADE_THRESHOLDS
 from .models import ImageRecord
 
@@ -108,12 +111,40 @@ def apply_selection(records: list[ImageRecord], cfg: Config) -> None:
         rec.verdict = "selected"
 
 
-def summarize(records: list[ImageRecord]) -> dict[str, int]:
-    """统计各 verdict / 等级数量，供报告与控制台使用。"""
-    out: dict[str, int] = {}
+def format_key(rec: ImageRecord) -> str:
+    """把一张图的格式整理成报告里展示的短标签。
+
+    - 普通图：``JPEG`` → ``JPG``，其余用扩展名大写（``PNG`` / ``TIFF``…）；
+    - RAW+JPG 配对：显示 ``JPG+CR3``（评分用 JPG，原件是 CR3）；
+    - 独立 RAW：显示 ``CR3``（从内嵌预览评分）；
+    - ``fmt`` 缺失时退回文件名扩展名。
+    """
+    fmt = (rec.fmt or "").strip()
+    if fmt.startswith("RAW:"):
+        label = fmt[4:] or "RAW"
+    else:
+        if not fmt:
+            fmt = (os.path.splitext(rec.name or rec.path)[1] or "").lstrip(".").upper()
+        label = {"JPEG": "JPG", "JPG": "JPG"}.get(fmt.upper(), fmt.upper() or "?")
+    if rec.raw_path and not fmt.startswith("RAW:"):
+        from .raw import raw_label
+
+        label = f"{label}+{raw_label(rec.raw_path)}"
+    return label
+
+
+def summarize(records: list[ImageRecord]) -> dict[str, Any]:
+    """统计各 verdict / 等级 / 格式数量，供报告与控制台使用。"""
+    out: dict[str, Any] = {}
     for key in ("selected", "rejected", "duplicate", "error", "candidate"):
         out[key] = sum(1 for r in records if r.verdict == key)
     out["total"] = len(records)
     for grade in ("S", "A", "B", "C", "D"):
         out[f"grade_{grade}"] = sum(1 for r in records if r.grade == grade)
+    formats: dict[str, int] = {}
+    for rec in records:
+        key = format_key(rec)
+        formats[key] = formats.get(key, 0) + 1
+    if formats:
+        out["formats"] = formats
     return out

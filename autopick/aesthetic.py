@@ -97,6 +97,11 @@ _BW_SAT_MAX = 0.03           # 平均饱和度低于此值 + 色彩丰富度极�
 _BW_CF_MAX = 10.0
 _BW_TONE_LO = 3.0            # 灰度熵 3.0 以下 -> 0 分（死黑/死白/大片色块）
 _BW_TONE_HI = 6.0            # 灰度熵 6.0 以上 -> 100 分（层次丰富）
+# 只看熵会误伤「大面积均匀背景 + 有对比的主体」：阴天灰调人像、雪地小树、棚拍
+# 白底产品、逆光剪影都是一个色调占满画面、直方图熵很低，但明暗跨度大、主体清晰。
+# 所以同时看 1%-99% 分位跨度：低于 25 几乎没有明暗对比，150 以上算全范围。
+_BW_SPAN_LO = 25.0
+_BW_SPAN_HI = 150.0
 # 彩色低饱和（日系、莫兰迪、雾天）不该线性掉到 0：饱和度分保留 55% 的底线。
 _COLOR_SAT_FLOOR = 0.55
 # 过饱和（HDR 假色、拉过头）轻扣：饱和度超过 0.70 后每 0.1 扣 6 分。
@@ -332,25 +337,41 @@ def _gray_entropy(gray: np.ndarray) -> float:
     return float(-(p * np.log2(p)).sum())
 
 
+def _tone_span(gray: np.ndarray) -> float:
+    """灰度 1%-99% 分位跨度（0-255）。衡量画面「有没有明暗跨度」。"""
+    lo, hi = np.percentile(gray, [1.0, 99.0])
+    return float(hi - lo)
+
+
+def _tone_score(gray: np.ndarray) -> float:
+    """黑白/低饱和画面的色调分：熵（层次丰富度）+ 跨度（明暗范围）各占一半。
+
+    熵为主、跨度为辅：只看熵会把「大面积均匀背景 + 有对比的主体」判成 0（阴天
+    灰调人像、雪地小树、棚拍白底产品、逆光剪影都是一个色调占满画面、直方图熵
+    很低，但主体清晰）；只看跨度又会被「死白带噪点」骗分。所以两者各半。
+    """
+    ent = _gray_entropy(gray)
+    ent_score = util.clamp((ent - _BW_TONE_LO) / (_BW_TONE_HI - _BW_TONE_LO) * 100.0)
+    span_score = util.clamp(
+        (_tone_span(gray) - _BW_SPAN_LO) / (_BW_SPAN_HI - _BW_SPAN_LO) * 100.0
+    )
+    return util.clamp(0.5 * ent_score + 0.5 * span_score)
+
+
 def _color_score(arr: np.ndarray, gray: np.ndarray) -> tuple[float, float, float, bool]:
     """色彩分。返回 ``(color, colorfulness, sat_mean, is_mono)``。
 
     三个分支，分别对应三类真实的摄影风格：
 
     - **黑白照片**（饱和度 ≈ 0 且几乎无色度）：不按「色彩丰富」评 0 分——黑白是
-      成熟的风格选择。改按灰度直方图熵评层次感：熵低于 3（死黑/死白/少层次）记 0，
-      6 以上（全色调覆盖）记 100。
+      成熟的风格选择。改按灰色调评：熵（层次是否丰富）+ 明暗跨度（有没有对比）各半。
     - **彩色低饱和**（日系、莫兰迪、雾天）：饱和度分保留 55% 的底线，不线性掉到 0。
     - **彩色过饱和**（HDR 假色、饱和度拉过头）：超过 0.70 后轻扣，避免「越艳越好」。
     """
     colorfulness, sat_mean = _color_metrics(arr)
 
     if sat_mean < _BW_SAT_MAX and colorfulness < _BW_CF_MAX:
-        entropy = _gray_entropy(gray)
-        color = util.clamp(
-            (entropy - _BW_TONE_LO) / (_BW_TONE_HI - _BW_TONE_LO) * 100.0
-        )
-        return color, colorfulness, sat_mean, True
+        return _tone_score(gray), colorfulness, sat_mean, True
 
     cf_score = util.clamp(colorfulness / _COLORFULNESS_REF * 100.0)
     sat_raw = util.clamp(sat_mean / _SAT_REF * 100.0)

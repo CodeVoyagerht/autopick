@@ -184,15 +184,16 @@ def test_write_csv_header_rows_and_utf8() -> None:
         assert rows[0] == report.CSV_HEADER, f"表头不符：{rows[0]}"
 
         # 数据行按 rank 升序：rank=1 的应在第一条
-        assert rows[1][0] == "1" and rows[1][11] == "sub/a.png"
+        assert rows[1][0] == "1" and rows[1][12] == "sub/a.png"
         assert rows[1][3] == "88.50"
         assert rows[1][4] == "90.00"
-        assert rows[1][13] == "构图优秀 | 曝光准确", f"reasons 连接不符：{rows[1][13]}"
+        assert rows[1][11] == "PNG", f"fmt 列应为 PNG，实际 {rows[1][11]}"
+        assert rows[1][14] == "构图优秀 | 曝光准确", f"reasons 连接不符：{rows[1][14]}"
         assert rows[1][8] == "256" and rows[1][9] == "256" and rows[1][10] == "65536"
 
         # duplicate 行的 duplicate_of 必须指向胜者 path
         dup_row = next(row for row in rows[1:] if row[1] == "duplicate")
-        assert dup_row[12] == paths["a"], f"duplicate_of 不符：{dup_row[12]}"
+        assert dup_row[13] == paths["a"], f"duplicate_of 不符：{dup_row[13]}"
 
         # 整份文件按 UTF-8 文本读回，中文不能乱码
         with open(path, "r", encoding="utf-8") as fh:

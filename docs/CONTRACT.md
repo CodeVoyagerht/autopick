@@ -24,14 +24,26 @@
 class ImageRecord:
     path, rel, name, size, mtime, width, height, fmt, time_ts, exif_date, error
     tech, aesthetic, ai, phash, fingerprint, scores, final_score, grade, rank, verdict,
-    reasons, duplicate_of, group_id
+    reasons, duplicate_of, group_id, raw_path
 ```
 - `width/height` 是 EXIF 转正后的**原始视觉尺寸**（不是分析用缩略图的尺寸）。
   注意 `PIL.Image.draft()` 会把 `im.size` 改写成降采样后的值，必须在那之前取原始尺寸，
   否则 5000×5000 会被记成 1250×1250，分辨率评分（`quality.py` 用 `width*height`）跟着错。
+- `raw_path`：RAW+JPG 同名配对时，记录在用 JPG 评分，这里存同一次拍摄的 RAW 原件路径；
+  独立 RAW（没有配对 JPG）记 `fmt="RAW:<标签>"`、`raw_path=None`。
 - 解码统一走 `util.load_image`：EXIF 转正 → 8-bit RGB → 长边缩到 `analyze_max_side`。
   16-bit / 32-bit / 浮点图（`I;16`、`I`、`F`）先按位深归一化到 8-bit 灰度再转 RGB——
   直接 `convert("RGB")` 会把 >255 的值截断成纯白（实测 16-bit PNG 会整张变白）。
+- **RAW 解码**：`load_image` 遇到 `raw.RAW_EXTS` 里的扩展名走 `raw.extract_preview()`，
+  从文件里切内嵌 JPEG 预览（跳过短边 <480 的相机缩略图），`fmt="RAW:CR3"` 这种；
+  切不到时抛 `ValueError`（analyze 把它记成 error，不崩整批）。
+  内嵌预览是相机生成的 8-bit JPEG，可能带机内风格、大光比时可能已过曝——挑图够用。
+- **扫描配对**：`scan_directory` 默认把同目录同名（大小写不敏感）的 RAW 与 JPG 合并成一条记录
+  （`cfg.raw_pair=True`），用 JPG 评分、RAW 挂到 `raw_path`；`--no-raw-pair` 关闭。
+- **格式筛选**：`cfg.only_fmt` 为 `None` / `"raw"` / `"jpg"`，在 `scan_directory` 的 stat 循环里
+  直接跳过不符合的扩展名（`scan._only_fmt_ok`）。`"raw"` 时只剩 RAW、自然不触发配对；
+  `"jpg"` 只认 `.jpg/.jpeg`。CLI 用互斥的 `--only-raw` / `--only-jpg` 映射；JSON 配置里的坏值
+  由 `config._validate` 在扫描前拒绝。
 - `verdict` 取值：`candidate` / `selected` / `rejected` / `duplicate` / `error`。
 - 各 analyzer 只负责往自己的字段里写，不碰别人的字段。
 
@@ -74,7 +86,7 @@ def analyze(record: ImageRecord, img: "PIL.Image.Image", cfg: Config) -> dict:
 - `composition`：构图分。基础是显著性质心到最近三分点/中心的质量（离理想位置 3% 画幅以内不扣分，超出后线性衰减——构图不可能精确到小数点）；若检测到贯穿画面的水平分界线（地平线/海平面，两侧是不同区域），改按线的位置评——落在三分位最好、正中（二分构图）次之、贴边最差；线歪超过 2° 开始打折，15° 打满 0.55 折（更歪不再继续降，避免跳变）
 - `saliency`：主体显著性强度分（画面存在明确主体）
 - `subject_ratio`：主体占比适宜度分（不要太小/太大）。锚点：0.2% → 50、0.6% → 78、1.5% → 90、4%-30% → 100 —— 环境人像和风光点景（小船/飞鸟/月亮）这类「小主体大场景」不重罚；显著度 ≥ 60 时保底 60 分（大主体微距/特写会被「减均值+平方锐化」压平导致占比网格失真，不能因此判 0）
-- `color`：色彩分（Hasler-Süsstrunk colorfulness + 饱和度）。**黑白照片**（饱和度和色度都趋 0）不按「色彩丰富」评 0 分，改按灰度直方图熵评层次：熵 < 3（死白/死黑/大片纯色）记 0，> 6（全色调覆盖）记 100。彩色低饱和风格饱和度分保留 55% 底线；饱和度 > 0.70 后每 0.1 轻扣 6 分（防 HDR 假色）。
+- `color`：色彩分（Hasler-Süsstrunk colorfulness + 饱和度）。**黑白照片**（饱和度和色度都趋 0）不按「色彩丰富」评 0 分，改按灰色调评：灰度直方图熵（层次是否丰富）与 1%-99% 分位灰度跨度（有没有明暗对比）各占一半——只看熵会把「大面积均匀背景 + 有对比的主体」判成 0 分（阴天灰调人像、雪地小树、棚拍白底产品、逆光剪影都是一个色调占满画面、熵很低但主体清晰）：熵 < 3 记 0、> 6 记 100；跨度 < 25 记 0、> 150 记 100。彩色低饱和风格饱和度分保留 55% 底线；饱和度 > 0.70 后每 0.1 轻扣 6 分（防 HDR 假色）。
 - `contrast`：对比度分（灰度标准差 × 1.8；std≈56 满分 —— 真实照片 std 多在 30-55，早期用 ×1.4 阈值 71 会让正常照片只有 50 分左右）
 - `aesthetic_score`：加权总分
 - `detail`(dict)：`centroid`([cx,cy] 0-1), `rule_of_thirds_dist`, `colorfulness`, `sat_mean`, `is_mono`（是否判定为黑白照片）, `saliency_entropy`, `subject_pct`, `horizon_tilt`（检测到的地平线倾角度数；0 = 水平或没检测到）
@@ -116,19 +128,21 @@ def resolve_duplicates(records, groups, score_attr: str = "final_score") -> int:
 
 ```python
 def write_csv(records: list[ImageRecord], path: str) -> None
-    # 列（14 列，UTF-8 带 BOM，Excel 双击不乱码）：
+    # 列（15 列，UTF-8 带 BOM，Excel 双击不乱码）：
     # rank,verdict,grade,final_score,tech_score,aesthetic_score,content_score,semantic_score,
-    #    width,height,pixels,rel,duplicate_of,reasons
+    #    width,height,pixels,fmt,rel,duplicate_of,reasons
+    # fmt 用 scoring.format_key：JPG / PNG / CR3（独立 RAW）/ JPG+CR3（RAW 配对）
 def write_json(records, path: str) -> None
-    # {"generated_at","count","settings","records":[...]}；records 里含 pixels（与 CSV 对齐）
+    # {"generated_at","count","summary","records":[...]}；records 里含 pixels / fmt / raw_path
+    # summary 除 verdict / 等级计数外还有 formats（格式分布，如 {"JPG": 12, "JPG+CR3": 3}）
 def write_html(records, path: str, title: str = "自动挑图报告", thumb_dir: str | None = None,
                thumb_side: int = 360) -> None
     # 生成单文件 HTML（缩略图写成 base64 内嵌 data URI，保证离线/单文件可看），
-    # 包含：顶部统计卡片（总数/选中/重复/淘汰/耗时）、按 final_score 降序的缩略图墙、
-    # 每张图显示分数明细（tech/aesthetic/content/semantic）、verdict 色标、click 放大。
+    # 包含：顶部统计卡片（总数/选中/重复/淘汰/耗时）、等级分布、格式分布、
+    # 按 final_score 降序的缩略图墙、每张图的分数明细与格式标签、verdict 色标、click 放大。
     # 只对 verdict in ('selected','candidate') 的图生成缩略图；其余显示占位符，控制体积。
 def print_summary(records: list[ImageRecord], out_dir: str) -> None
-    # 控制台摘要：总数、选中数、重复数、淘汰数、各等级数量、输出路径
+    # 控制台摘要：总数、选中数、重复数、淘汰数、各等级数量、格式分布、输出路径
 ```
 
 ### 5) `ai.py`（worker C）

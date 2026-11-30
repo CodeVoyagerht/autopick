@@ -6,7 +6,7 @@ compatibility: 需要 Python 3.10+ 与 numpy、Pillow（本机 DSH 捆绑 Python
 metadata:
   author: 天天
   version: "0.1.0"
-  repo: https://github.com/CodeVoyagerht/autopick
+  repo: C:\Users\life2\Documents\deepseek-harness\default-workspace\autopick
 ---
 
 # 挑图 autopick
@@ -145,7 +145,7 @@ Start-Process -FilePath $web -WindowStyle Hidden
 | 维度 | 怎么算 | 需要 AI |
 |---|---|---|
 | `tech` 技术质量 | 清晰度（Laplacian 方差，短边 512 上 <6 明显糊、>700 算清晰；噪声明显时按噪声水平打折，最高只留 40%）、曝光（夜景/低调照按 99% 分位亮部减免暗端惩罚，逆光剪影不按过曝扣）、分辨率、对比度、噪点（按残差空间自相关区分随机噪声和百叶窗/栅栏这类周期性纹理） | 否 |
-| `aesthetic` 审美构图 | 三分法/黄金分割、主体显著性、主体占比、色彩丰富度（**黑白照片改按灰度层次评，不判 0 分**）、**地平线倾斜**（歪 2° 起扣、15° 扣到 0.55 折） | 否 |
+| `aesthetic` 审美构图 | 三分法/黄金分割（±3% 容差）、主体显著性、主体占比、色彩丰富度（**黑白照片改按灰度层次评，不判 0 分**）、**地平线倾斜**（歪 2° 起扣、15° 扣到 0.55 折） | 否 |
 | `content` 内容质量 | 主体是否清楚、有无人物、有无水印、场景标签 | 是（可选） |
 | `semantic` 语义匹配 | 与 `--desc` 描述文字的贴合度 | 是（可选） |
 
@@ -153,6 +153,8 @@ Start-Process -FilePath $web -WindowStyle Hidden
 选中规则：非重复、非坏图、`final_score ≥ min-score`（默认 60），其余进 `rejected` 并写原因。
 等级统计（S/A/B/C/D 各几张）覆盖**全部扫描图**，含重复图和淘汰图；控制台/网页的 top 榜只列非重复、非坏图，所以「S 级 3 张」但榜单只出现 2 张是正常的。`report.csv` 里重复图的 `rank=0` 表示不参与排名。
 去重：dHash 汉明距离 ≤ 8 且尺寸比 ≥ 0.5 归为一组，组内留综合分最高的一张；纯色/低细节图再用 16×16 灰度指纹二次校验，避免白图黑图误判成重复。**同一张图的不同曝光/对比度/白平衡版本也算重复**——实测提亮 35% 后哈希距离会到 11 位，靠指纹的结构相似度捞回同一组。所以「同构图调了曝光的备选」只会留一张；要两张都留得自己从源目录另存。
+
+**RAW 支持（摄影师素材常有）**：`.cr2 .cr3 .nef .arw .dng .raf .orf .rw2 .pef .srw .3fr .fff .mrw .x3f .r3d .iiq` 等直接扫，不转格式。程序从 RAW 里抠相机内嵌的 JPEG 预览评分（不用装 rawpy/exiftool）。**同名 RAW+JPG 自动配对**：`IMG_0001.CR3` + `IMG_0001.JPG` 算一张、用 JPG 评分，报告格式标签显示 `JPG+CR3`；只有 RAW 时用自己的预览评分（标签 `CR3`）。`--no-raw-pair` 关闭配对；`--copy-raw` 才会把精选图的 RAW 原件一起复制到 `selected\`（默认不复制，RAW 一张几十 MB，agent 场景尤其别默认开）。**按格式单独挑**：`--only-raw` 只扫 RAW（不配对、每张独立按预览评分）、`--only-jpg` 只扫 `.jpg/.jpeg`，两者互斥；用户说「只看 RAW / 只要 JPG」时用这两个开关，别用 `--include`（`--include` 是额外追加，不会排除别的格式）。预览是相机 8-bit JPEG，可能带机内风格、大光比时可能已过曝——挑图够用，精修请回 RAW。
 
 ## 常见坑
 
@@ -162,10 +164,12 @@ Start-Process -FilePath $web -WindowStyle Hidden
 - **网页版的「导出选中」会同步 `selected\`。** 取消勾选的旧副本会被清掉（只动 `selected\`，不动源图），反复导出不会堆垃圾，但用户要知道。
 - **HEIC 不保证能读；`--include` 是额外包含，不是替换。** 系统没装 HEIC 解码器时读不了；`--include` 只是在默认 jpg/png/... 之上追加，`--include "*.heic"` 时 JPG/PNG 照样扫，不用把格式列全。想只扫某几种格式，用 `--exclude` 排除其余。
 - **审美是启发式算法，不是审美模型。** 对极简、大留白、抽象设计稿可能偏保守；用户觉得判错时，问清楚「哪张判错了、你觉得该选还是该淘汰、错在哪个维度」，那三个信息能定位到是权重还是算法。
-- **黑白照片、低饱和照片不该被色彩分重罚。** 黑白图（饱和度≈0）改按灰度层次评色彩分——层次丰富给高分、死白死黑给低分；日系/莫兰迪这类低饱和有 55% 底线。如果用户说「我这张黑白明明很好怎么分低」，先看是不是死白/死黑（层次问题），不是就查 `contrast` 和 `composition`。
+- **黑白照片、低饱和照片、逆光剪影不该被色彩分重罚。** 黑白/低饱和（饱和度≈0）走「灰色调」分支，按直方图熵 + 明暗跨度各半评——层次丰富给高分、死白死黑给低分；「大面积均匀背景 + 有对比主体」（阴天灰调人像、雪地小树、棚拍白底、逆光剪影）也能拿到约 50 分而不是 0。日系/莫兰迪这类低饱和彩色有 55% 底线。如果用户说「我这张黑白明明很好怎么分低」，先看是不是死白/死黑（跨度 < 25），不是就查 `contrast` 和 `composition`。
 - **清晰度分看的是细节密度，不是纯粹的对焦。** 大面积平滑的图（无云天空、纯色背景人像）完全合焦也只有 50-70 分；细节丰富的图（树叶、建筑）清晰能拿满。所以用户说「这张明明很清晰怎么分低」，先看那图是不是大片平滑区域，是的话解释清楚，别当成 bug 去改。真糊的图（Laplacian 方差 <6）才会掉到 0-20 分。
 - **地平线检测有边界。** 只认「贯穿画面、两侧是不同区域」的水平长线；山峦把地平线挡住时，山脊那条水平线可能比地平线更强，算法会认山脊（判水平、不扣分）。所以「歪 5° 的山景照没被扣分」不是 bug，是画面里最强那条线本来就是水平的。真要报给用户就说「它检测到的是山脊」。
 - **大图很多时先 `--dry-run`。** 万张级 dry-run 也能给出规模和分布，避免跑一半才发现选错目录。
+- **RAW 素材别默认复制。** 一张 RAW 几十 MB，`--copy-raw` 只在用户明确说「要 RAW 原片/要进 Lightroom」时加；默认只复制 JPG（或独立 RAW 的预览评分那一条记录指向的还是 RAW 本体——注意独立 RAW 的 `selected\` 里就是 RAW 文件本身）。
+- **RAW 预览的问题先排除再报 bug。** 用户说「RAW 挑得不准」，先看是不是大光比照片（预览已过曝/死黑），那是内嵌预览的限制不是算法；报告里格式标签是 `CR3` 表示独立 RAW、`JPG+CR3` 表示配对用了 JPG 评分。
 - **PowerShell 里怎么调（agent 默认环境是 PowerShell，不是 cmd）**：`pick.bat` 自带 `chcp 65001`，不要自己拼 `python -m` 命令然后被 GBK 编码坑。PowerShell 必须用 `&` + 完整路径：`& 'C:\Users\life2\Documents\deepseek-harness\default-workspace\autopick\pick.bat' 'D:\素材' --dry-run`；漏掉 `&` 会 `ParserError`，裸写 `pick.bat` 会 `CommandNotFoundException`（PowerShell 不搜当前目录），`cd /d` 会 `PositionalParameterNotFound`。脚本内部自己 `cd /d`，不需要先切目录。
 - **PowerShell 别用 `2>&1` 判断成败**：`pick.bat` 的 `[INFO]/[WARNING]` 走 stderr，PowerShell 5.1 会把它们包成 `ErrorRecord`（`$LASTEXITCODE` 仍然是 0）。判断成功只看 `$LASTEXITCODE -eq 0`，不要数错误条数。
 
@@ -173,4 +177,4 @@ Start-Process -FilePath $web -WindowStyle Hidden
 
 - `C:\Users\life2\Documents\deepseek-harness\default-workspace\autopick\README.md` — 完整参数表、评分细节、网页版说明、实测数据
 - `C:\Users\life2\Documents\deepseek-harness\default-workspace\autopick\docs\CONTRACT.md` — 模块接口契约（要改代码时看）
-- 测试：在 `autopick\` 目录下跑 `& 'C:\Users\life2\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe' tests\run_tests.py`（93 项，约 9 秒；本机没有可直接调用的 PATH `python`）
+- 测试：在 `autopick\` 目录下跑 `& 'C:\Users\life2\.dsh\dsh-runtimes\dsh-primary-runtime\dependencies\python\python.exe' tests\run_tests.py`（116 项，约 15 秒；本机没有可直接调用的 PATH `python`）

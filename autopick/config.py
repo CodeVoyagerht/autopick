@@ -7,8 +7,13 @@ import os
 from dataclasses import dataclass, field, asdict
 from typing import Any
 
+from .raw import RAW_EXTS
+
 #: 默认扫描的图片扩展名。``Config.include`` 是**额外包含**，不会替换这个集合。
-IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".gif"}
+#: RAW（CR2/CR3/NEF/ARW/DNG/RAF…）默认也在内 —— 解码走内嵌 JPEG 预览。
+IMAGE_EXTS = {
+    ".jpg", ".jpeg", ".png", ".webp", ".bmp", ".tif", ".tiff", ".gif",
+} | RAW_EXTS
 
 # 模块权重（总和不必恰好为 1，scoring 会按实际可用项归一化）
 DEFAULT_WEIGHTS: dict[str, float] = {
@@ -30,6 +35,8 @@ class Config:
     recursive: bool = True
     include: list[str] = field(default_factory=list)   # 额外匹配（在 IMAGE_EXTS 之上追加，不替换）
     exclude: list[str] = field(default_factory=list)   # 目录名/通配符排除
+    raw_pair: bool = True          # 同目录同名的 RAW+JPG 合成一条（用 JPG 评分）
+    only_fmt: str | None = None    # None=全部；"raw"=只扫 RAW；"jpg"=只扫 JPG/JPEG
 
     # ---- 分析 ----
     analyze_max_side: int = 1024   # 分析用缩略图长边（统一尺度，保证分数可比）
@@ -67,6 +74,7 @@ class Config:
     out: str = "autopick_out"
     copy_selected: bool = True      # 是否复制精选图到 selected/
     copy_mode: str = "copy"         # copy / move / link
+    copy_raw: bool = False          # 精选图有配对 RAW 时，把 RAW 原件也复制一份
     write_html: bool = True
     write_json: bool = True
     write_csv: bool = True
@@ -114,6 +122,8 @@ def _validate(cfg: Config) -> None:
         raise bad(f"thumb_side 需要 >=16 的整数，收到 {cfg.thumb_side!r}")
     if cfg.top is not None and (not isinstance(cfg.top, int) or cfg.top < 1):
         raise bad(f"top 需要 >=1 的整数或 null，收到 {cfg.top!r}")
+    if cfg.only_fmt not in (None, "raw", "jpg"):
+        raise bad(f"only_fmt 只能是 null / 'raw' / 'jpg'，收到 {cfg.only_fmt!r}")
     if not isinstance(cfg.min_score, (int, float)) or not (0 <= cfg.min_score <= 100):
         raise bad(f"min_score 需要 0-100，收到 {cfg.min_score!r}")
     if not isinstance(cfg.analyze_max_side, int) or cfg.analyze_max_side < 64:

@@ -21,10 +21,12 @@ class ImageRecord:
     mtime: float = 0.0             # 文件修改时间（epoch 秒）
     width: int = 0                 # 视觉宽（EXIF 转正后）
     height: int = 0                # 视觉高（EXIF 转正后）
-    fmt: str = ""                  # 'JPEG' / 'PNG' ...
+    fmt: str = ""                  # 'JPEG' / 'PNG' / 'RAW:CR3' ...
     time_ts: float | None = None   # 拍摄时间 epoch（EXIF DateTimeOriginal 优先，否则 mtime）
     exif_date: str | None = None   # 'YYYY:MM:DD HH:MM:SS' 原样，便于展示
     error: str | None = None       # 读取失败时的原因；不为 None 表示坏图
+    # 同一次拍摄的 RAW 原件（RAW+JPG 双存时配对；评分用 JPG，出片用 RAW）
+    raw_path: str | None = None
 
     # ---- 分析阶段（各 analyzer 填充） ----
     tech: dict[str, Any] | None = None       # quality.analyze() 结果

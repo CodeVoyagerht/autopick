@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import datetime as _dt
+import io
 import logging
 import os
 import re
@@ -16,6 +17,8 @@ from typing import Any, Iterable, Iterator
 
 import numpy as np
 from PIL import Image, ImageOps
+
+from .raw import RAW_EXTS, extract_preview, raw_label
 
 Image.MAX_IMAGE_PIXELS = 400_000_000  # 放宽超大图限制，避免 4 亿像素以下被拒
 
@@ -105,12 +108,57 @@ def _to_rgb8(im: Image.Image) -> Image.Image:
     return im.convert("RGB")
 
 
+def _load_raw_preview(path: str, max_side: int, ext: str) -> LoadedImage:
+    """RAW 解码：取内嵌 JPEG 预览当分析图。
+
+    拿到的预览通常比 RAW 满幅小（相机预览常见 1600-6000px），所以
+    ``width/height`` 记的是**预览尺寸**；配对到同名 JPG 时走 JPG 那条路，
+    尺寸就是全幅的。
+    """
+    blob = extract_preview(path, min_side=480)
+    if blob is None:
+        raise ValueError(
+            f"RAW 里没有可用的内嵌 JPEG 预览（{raw_label(ext)}）；"
+            "把同一次拍摄的 JPG 放在一起，程序会优先用 JPG 评分。"
+        )
+    with Image.open(io.BytesIO(blob)) as im:
+        orig_w, orig_h = im.size
+        exif_date, time_ts = _parse_exif_datetime(im)
+        try:
+            orientation = im.getexif().get(0x0112)
+        except Exception:
+            orientation = None
+        im2 = ImageOps.exif_transpose(im)
+        if im2 is None:
+            im2 = im
+        if (orientation or 1) in (5, 6, 7, 8):
+            w, h = orig_h, orig_w
+        else:
+            w, h = orig_w, orig_h
+        rgb = _to_rgb8(im2)
+        rgb.thumbnail((max_side, max_side), Image.LANCZOS)
+    return LoadedImage(
+        image=rgb,
+        width=w,
+        height=h,
+        fmt=f"RAW:{raw_label(path)}",
+        exif_date=exif_date,
+        time_ts=time_ts,
+        orientation=orientation,
+    )
+
+
 def load_image(path: str, max_side: int = 1024) -> LoadedImage:
     """解码图片：EXIF 转正 -> RGB -> 缩放到长边 max_side。
 
     JPEG 会用 draft 先按 1/2、1/4 解码加速（大图明显），随后精确缩放。
+    RAW 走内嵌 JPEG 预览（本机没有 rawpy），见 ``raw.extract_preview``。
     解码失败抛异常，由调用方转成 error 记录。
     """
+    ext = os.path.splitext(path)[1].lower()
+    if ext in RAW_EXTS:
+        return _load_raw_preview(path, max_side, ext)
+
     with Image.open(path) as im:
         fmt = (im.format or "").upper()
         # draft() 会把 im.size 改写成降采样后的尺寸，所以原始尺寸必须在它之前取。

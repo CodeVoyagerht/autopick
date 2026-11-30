@@ -142,6 +142,9 @@
   .score{font-size:15px;font-weight:700;font-variant-numeric:tabular-nums;
     letter-spacing:-.2px}
   .muted{color:var(--dim2);font-size:11px}
+  .fmtbadge{font-size:10px;font-weight:700;letter-spacing:.03em;color:var(--accent);
+    background:rgba(59,130,246,.12);border:1px solid rgba(59,130,246,.28);
+    border-radius:4px;padding:0 4px;line-height:15px}
   .bars{display:flex;gap:3px;height:4px;margin-top:1px}
   .bars i{display:block;height:100%;border-radius:2px;background:#2a303c;flex:1;
     position:relative;overflow:hidden}
@@ -257,6 +260,28 @@
       <select id="optCopy">
         <option value="0">不复制（只出报告）</option>
         <option value="1">复制到 selected\</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>只看格式 <span class="hint">RAW 用内嵌预览评分</span></label>
+      <select id="optFmt">
+        <option value="">全部格式</option>
+        <option value="raw">只看 RAW</option>
+        <option value="jpg">只看 JPG</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>RAW+JPG 自动配对 <span class="hint">同名 RAW 和 JPG 算一张，用 JPG 评分</span></label>
+      <select id="optPair">
+        <option value="1">配对（推荐）</option>
+        <option value="0">不配对，各算一张</option>
+      </select>
+    </div>
+    <div class="field">
+      <label>导出时连 RAW 原件 <span class="hint">只有配对的精选图才有 RAW 可带</span></label>
+      <select id="optCopyRaw">
+        <option value="0">只复制 JPG/PNG</option>
+        <option value="1">连 RAW 一起复制</option>
       </select>
     </div>
   </div>
@@ -390,6 +415,9 @@ function readOpts() {
     out: $("#outDir").value,
     recursive: $("#recursive").value === "1",
     copy_selected: $("#optCopy").value === "1",
+    only_fmt: $("#optFmt").value,
+    raw_pair: $("#optPair").value === "1",
+    copy_raw: $("#optCopyRaw").value === "1",
   };
 }
 
@@ -550,12 +578,34 @@ function cardHTML(it, i) {
       <div class="name">${escapeHTML(it.name)}</div>
       <div class="row">
         <span class="score" style="color:${gradeColor[it.grade] || "var(--text)"}">${score}</span>
+        <span class="fmtbadge" title="格式">${fmtLabel(it)}</span>
         <span class="muted">${it.width ? it.width + "×" + it.height : ""}</span>
       </div>
       <div class="bars">${bars}</div>
     </div>
   </article>`;
 }
+
+/** 把后端 fmt 整理成卡片角标：JPEG→JPG、RAW:CR3→CR3、RAW+JPG 配对→JPG+CR3 */
+const fmtLabel = (it) => {
+  let f = String(it.fmt || "").trim();
+  if (f.startsWith("RAW:")) {
+    f = f.slice(4) || "RAW";
+  } else if (!f) {
+    const m = String(it.name || "").match(/\.([a-z0-9]+)$/i);
+    f = m ? m[1].toUpperCase() : "?";
+  } else if (f.toUpperCase() === "JPEG") {
+    f = "JPG";
+  } else {
+    f = f.toUpperCase();
+  }
+  // RAW+JPG 配对：raw_path 存的是 RAW 原件路径，取扩展名拼成 JPG+CR3
+  if (it.raw_path) {
+    const m = String(it.raw_path).match(/\.([a-z0-9]+)$/i);
+    if (m) f = `${f}+${m[1].toUpperCase()}`;
+  }
+  return escapeHTML(f);
+};
 
 const escapeHTML = (s) => String(s ?? "").replace(/[&<>"']/g,
   (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));

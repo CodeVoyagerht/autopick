@@ -277,6 +277,7 @@ def _copy_selected(records: list[ImageRecord], cfg: Config) -> int:
     used: set[str] = set()
     count = 0
     failed = 0
+    raw_copied = 0
     for rec in selected:
         rel = rec.rel if cfg.keep_structure else rec.name
         dest = os.path.join(dest_root, rel)
@@ -302,8 +303,20 @@ def _copy_selected(records: list[ImageRecord], cfg: Config) -> int:
             # 单张失败（文件被占用、长路径、目标被占位成目录…）不能中断整批复制
             failed += 1
             log.warning("复制失败（已跳过）：%s -> %s：%s", rec.rel or rec.name, dest, e)
+            continue
+        # RAW+JPG 配对：用户要出片时把 RAW 原件一起带出来（同名，扩展名不同）
+        if cfg.copy_raw and rec.raw_path:
+            raw_dest = os.path.splitext(dest)[0] + os.path.splitext(rec.raw_path)[1]
+            try:
+                ensure_dir(os.path.dirname(raw_dest) or dest_root)
+                shutil.copy2(rec.raw_path, raw_dest)
+                raw_copied += 1
+            except OSError as e:
+                log.warning("RAW 复制失败（已跳过）：%s -> %s：%s", rec.raw_path, raw_dest, e)
     if failed:
         log.warning("共 %d 张精选图未能复制到 selected\\，报告里仍有完整记录", failed)
+    if raw_copied:
+        log.info("已同时复制 %d 个 RAW 原件到 selected\\（--copy-raw）", raw_copied)
     return count
 
 
@@ -370,7 +383,12 @@ def run(src: str, cfg: Config, dry_run: bool = False) -> int:
     # 1) 扫描
     records, skipped = scan_directory(src, cfg)
     if not records:
-        log.error("没有找到图片（可用 --include 指定扩展名，或检查源目录）")
+        if getattr(cfg, "only_fmt", None) == "raw":
+            log.error("这个目录里没有 RAW 文件（--only-raw 只认 .cr2/.cr3/.nef/.arw/.dng 等相机原片）")
+        elif getattr(cfg, "only_fmt", None) == "jpg":
+            log.error("这个目录里没有 .jpg/.jpeg 文件（--only-jpg 只认 JPG）")
+        else:
+            log.error("没有找到图片（可用 --include 指定扩展名，或检查源目录）")
         return 2
     log.info("扫描到 %d 张图片%s", len(records), f"，{len(skipped)} 个文件无法 stat" if skipped else "")
 
@@ -423,6 +441,12 @@ def run(src: str, cfg: Config, dry_run: bool = False) -> int:
     print(f"自动挑图完成 · 共 {summary['total']} 张 · 耗时 {fmt_duration(time.perf_counter() - started)}")
     print(f"  选中 {summary['selected']} 张 | 淘汰 {summary['rejected']} 张 | 重复 {summary['duplicate']} 张 | 坏图 {summary['error']} 张")
     print(f"  等级：S {summary['grade_S']} / A {summary['grade_A']} / B {summary['grade_B']} / C {summary['grade_C']} / D {summary['grade_D']}（含重复与淘汰图）")
+    formats = summary.get("formats") or {}
+    if formats:
+        fmt_text = " / ".join(
+            f"{k} {v}" for k, v in sorted(formats.items(), key=lambda kv: (-kv[1], str(kv[0])))
+        )
+        print(f"  格式：{fmt_text}")
     print(f"  AI 增强：{used_ai or '未启用（离线模式）'}")
     if not dry_run:
         print(f"  输出：{os.path.abspath(cfg.out)}")
@@ -530,6 +554,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--flat", action="store_true", help="精选输出不保留源目录结构")
     p.add_argument("--copy-mode", choices=["copy", "move", "link"], default=None, help="精选图处理方式，默认 copy")
     p.add_argument("--no-copy", action="store_true", help="不复制精选图，只出报告")
+    p.add_argument("--copy-raw", action="store_true",
+                   help="精选图有配对 RAW 时，把 RAW 原件也复制到 selected\\（默认不复制）")
+    p.add_argument("--no-raw-pair", action="store_true",
+                   help="不做 RAW+JPG 配对（默认同名 RAW/JPG 合并为一张，用 JPG 评分）")
+    fmt_grp = p.add_mutually_exclusive_group()
+    fmt_grp.add_argument("--only-raw", action="store_true",
+                         help="只扫相机 RAW（独立 RAW 按内嵌预览评分；不扫描 JPG）")
+    fmt_grp.add_argument("--only-jpg", action="store_true",
+                         help="只扫 .jpg/.jpeg（跳过 RAW、PNG、TIFF 等）")
     p.add_argument("--no-html", action="store_true", help="不生成 HTML 报告")
     p.add_argument("--no-csv", action="store_true", help="不生成 CSV")
     p.add_argument("--no-json", action="store_true", help="不生成 JSON")
@@ -584,6 +617,14 @@ def _apply_args(cfg: Config, args: argparse.Namespace, src: str) -> None:
         cfg.copy_mode = args.copy_mode
     if args.no_copy:
         cfg.copy_selected = False
+    if args.copy_raw:
+        cfg.copy_raw = True
+    if args.no_raw_pair:
+        cfg.raw_pair = False
+    if args.only_raw:
+        cfg.only_fmt = "raw"
+    elif args.only_jpg:
+        cfg.only_fmt = "jpg"
     if args.no_html:
         cfg.write_html = False
     if args.no_csv:

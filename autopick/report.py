@@ -24,7 +24,7 @@ from typing import Any, Sequence
 from PIL import Image, ImageOps
 
 from .models import ImageRecord
-from .scoring import summarize
+from .scoring import format_key, summarize
 from .util import ensure_dir, human_size, safe_filename
 
 #: CSV 表头（顺序即契约，见 docs/CONTRACT.md 3.4）。
@@ -40,6 +40,7 @@ CSV_HEADER: list[str] = [
     "width",
     "height",
     "pixels",
+    "fmt",
     "rel",
     "duplicate_of",
     "reasons",
@@ -76,6 +77,9 @@ h1{margin:0 0 4px;font-size:22px;font-weight:700}
 .stat span{color:#6b7280;font-size:12px}
 .stat.ok b{color:#15803d}.stat.warn b{color:#b45309}.stat.bad b{color:#b91c1c}
 .grades{display:flex;flex-wrap:wrap;gap:8px;margin:4px 0 0;color:#4b5563;font-size:12px}
+.formats{display:flex;flex-wrap:wrap;gap:6px;margin:6px 0 0}
+.fmtchip{display:inline-flex;align-items:center;gap:4px;font-style:normal;font-size:11px;font-weight:600;color:#1d4ed8;background:#eff6ff;border:1px solid #dbeafe;border-radius:999px;padding:1px 8px}
+.fmtchip b{font-variant-numeric:tabular-nums}
 .grades i{font-style:normal;background:#fff;border:1px solid #e5e7eb;border-radius:999px;padding:2px 10px}
 .wall{max-width:1400px;margin:0 auto;display:grid;gap:14px;
   grid-template-columns:repeat(auto-fill,minmax(248px,1fr))}
@@ -100,6 +104,7 @@ h1{margin:0 0 4px;font-size:22px;font-weight:700}
 .row1{display:flex;align-items:center;gap:8px}
 .rank{color:#6b7280;font-size:12px;font-variant-numeric:tabular-nums}
 .grade{font-weight:700;color:#111827;background:#f3f4f6;border-radius:4px;padding:0 6px;font-size:12px}
+.fmt{font-size:11px;font-weight:600;color:#2563eb;background:#eff6ff;border-radius:4px;padding:0 5px;letter-spacing:.02em}
 .final{margin-left:auto;font-size:20px;font-weight:700;color:#111827;font-variant-numeric:tabular-nums}
 .final small{font-size:11px;font-weight:400;color:#9ca3af;margin-left:2px}
 .name{font-size:12px;color:#4b5563;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -211,6 +216,7 @@ def write_csv(records: list[ImageRecord], path: str) -> None:
                     int(rec.width or 0),
                     int(rec.height or 0),
                     int(rec.pixels or 0),
+                    format_key(rec),
                     _short_name(rec),
                     rec.duplicate_of or "",
                     " | ".join(str(x) for x in (rec.reasons or [])),
@@ -340,6 +346,7 @@ def _render_card(rec: ImageRecord, thumb_uri: str | None, index: int) -> str:
     reasons_html = (
         f'<div class="reasons">{html.escape(reasons)}</div>' if reasons else ""
     )
+    fmt_text = html.escape(format_key(rec))
 
     return (
         f'<article class="card v-{html.escape(verdict)}" data-verdict="{html.escape(verdict)}" '
@@ -348,6 +355,7 @@ def _render_card(rec: ImageRecord, thumb_uri: str | None, index: int) -> str:
         f'<div class="meta">'
         f'<div class="row1"><span class="rank">{rank_text}</span>'
         f'<span class="grade">{grade}</span>'
+        f'<span class="fmt">{fmt_text}</span>'
         f'<span class="final">{score_text}<small>分</small></span></div>'
         f'<div class="name" title="{name}">{name}</div>'
         f'<div class="bars">{_render_score_bars(rec)}</div>'
@@ -375,7 +383,17 @@ def _render_stats(records: Sequence[ImageRecord], summary: dict[str, int]) -> st
     grades = "".join(
         f"<i>{grade} {summary.get(f'grade_{grade}', 0)}</i>" for grade in _GRADE_ORDER
     )
-    return f'<div class="stats">{stat_html}</div><div class="grades">{grades}</div>'
+    formats = summary.get("formats") or {}
+    fmt_html = ""
+    if formats:
+        chips = "".join(
+            f'<i class="fmtchip">{html.escape(str(k))} <b>{v}</b></i>'
+            for k, v in sorted(formats.items(), key=lambda kv: (-kv[1], str(kv[0])))
+        )
+        fmt_html = f'<div class="formats">{chips}</div>'
+    return (
+        f'<div class="stats">{stat_html}</div><div class="grades">{grades}</div>{fmt_html}'
+    )
 
 
 def write_html(
