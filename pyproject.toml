@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "autopick"
+version = "0.1.0"
+description = "从本地文件夹的批量图片里自动挑出技术质量高、构图好、不重复的图，产出可视化报告；只读源目录，只复制不移动。"
+readme = "README.md"
+requires-python = ">=3.10"
+license = { text = "MIT" }
+authors = [{ name = "天天（北屿升）" }]
+dependencies = [
+    "pillow>=9",
+    "numpy>=1.24",
+]
+
+[project.scripts]
+autopick = "autopick.cli:main"
+
+[tool.setuptools]
+packages = ["autopick"]
