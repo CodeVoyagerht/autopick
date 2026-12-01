@@ -401,6 +401,7 @@ def record_to_item(rec: ImageRecord) -> dict:
         "grade": rec.grade or "",
         "rank": rec.rank or 0,
         "verdict": rec.verdict or "candidate",
+        "group_id": rec.group_id or "",
         "scores": {k: round(float(v), 1) for k, v in (rec.scores or {}).items()},
         "reasons": (rec.reasons or [])[:4],
         "error": rec.error,
@@ -418,7 +419,14 @@ def state_payload(full: bool = False) -> dict:
         records = list(STATE.records)
     payload: dict = {"job": job, "summary": summary, "version": __version__}
     if full or job.get("status") in ("done", "error"):
-        payload["items"] = [record_to_item(r) for r in records]
+        items = [record_to_item(r) for r in records]
+        sizes: dict[str, int] = {}
+        for r in records:
+            if r.group_id:
+                sizes[r.group_id] = sizes.get(r.group_id, 0) + 1
+        for it in items:
+            it["group_size"] = sizes.get(it.get("group_id") or "", 0)
+        payload["items"] = items
     return payload
 
 

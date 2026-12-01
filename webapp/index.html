@@ -145,6 +145,18 @@
   .fmtbadge{font-size:10px;font-weight:700;letter-spacing:.03em;color:var(--accent);
     background:rgba(59,130,246,.12);border:1px solid rgba(59,130,246,.28);
     border-radius:4px;padding:0 4px;line-height:15px}
+  .gchip{font-size:10px;font-weight:700;color:#ffb020;background:rgba(255,176,32,.12);
+    border:1px solid rgba(255,176,32,.3);border-radius:4px;padding:0 4px;line-height:15px;cursor:help}
+  /* 灯箱里的同组备选条 */
+  .gstrip{display:flex;gap:6px;flex-wrap:wrap;margin:2px 0 10px}
+  .gthumb{position:relative;width:76px;height:57px;border-radius:6px;overflow:hidden;
+    cursor:pointer;border:2px solid transparent;background:#1a1f27;flex:0 0 auto}
+  .gthumb img{width:100%;height:100%;object-fit:cover;display:block}
+  .gthumb.on{border-color:var(--accent);box-shadow:0 0 0 1px var(--accent-d)}
+  .gthumb b{position:absolute;right:3px;bottom:3px;font-size:10px;font-weight:700;
+    background:rgba(0,0,0,.66);color:#fff;padding:0 4px;border-radius:3px;line-height:14px}
+  .gthumb i{position:absolute;left:3px;top:3px;font-size:9px;font-style:normal;
+    background:rgba(0,0,0,.6);color:#fff;padding:0 3px;border-radius:3px;line-height:13px}
   .bars{display:flex;gap:3px;height:4px;margin-top:1px}
   .bars i{display:block;height:100%;border-radius:2px;background:#2a303c;flex:1;
     position:relative;overflow:hidden}
@@ -601,6 +613,7 @@ function cardHTML(it, i) {
       <div class="row">
         <span class="score" style="color:${gradeColor[it.grade] || "var(--text)"}">${score}</span>
         <span class="fmtbadge" title="格式">${fmtLabel(it)}</span>
+        ${it.group_size > 1 ? `<span class="gchip" title="这一组共 ${it.group_size} 张相似图（连拍/同场景），点开灯箱可以逐张对比">组${it.group_size}</span>` : ""}
         <span class="muted">${it.width ? it.width + "×" + it.height : ""}</span>
       </div>
       <div class="bars">${bars}</div>
@@ -740,7 +753,26 @@ function renderLightbox() {
   if (it.ai_scene) rows.push(["AI 场景", escapeHTML(it.ai_scene)]);
   if (it.reasons && it.reasons.length) rows.push(["提示", escapeHTML(it.reasons.join("；"))]);
 
+  // 同组备选：连拍/同场景多张被归到一组时，让用户能一眼对比、手动决定留哪张
+  let groupHTML = "";
+  if (it.group_id) {
+    const mates = S.items.filter((x) => x.group_id === it.group_id);
+    if (mates.length > 1) {
+      const cur = mates.findIndex((x) => x.key === it.key);
+      const sorted = mates.slice().sort((a, b) => b.score - a.score);
+      groupHTML = `<h4>同组 ${mates.length} 张 · 这张第 ${cur + 1}<span class="muted" style="font-weight:400;margin-left:6px">点缩略图逐张看</span></h4>
+        <div class="gstrip">${sorted.map((m) => {
+          const vtag = m.verdict === "duplicate" ? "重" : (m.verdict === "selected" ? "选" : "");
+          return `<div class="gthumb${m.key === it.key ? " on" : ""}" data-key="${m.key}" title="${escapeAttr(m.name)} · ${m.score} 分">
+            <img src="/api/thumb/${m.key}" alt="" loading="lazy">
+            ${vtag ? `<i>${vtag}</i>` : ""}<b>${m.score}</b>
+          </div>`;
+        }).join("")}</div>`;
+    }
+  }
+
   $("#lbSide").innerHTML = `
+    ${groupHTML}
     <h4>评分明细</h4>
     ${dimHTML}
     <h4 style="margin-top:20px">文件信息</h4>
@@ -765,6 +797,12 @@ $("#lbPrev").onclick = () => lbStep(-1);
 $("#lbNext").onclick = () => lbStep(1);
 $("#lbPrevTop").onclick = () => lbStep(-1);
 $("#lbNextTop").onclick = () => lbStep(1);
+$("#lbSide").addEventListener("click", (e) => {
+  const t = e.target.closest(".gthumb");
+  if (!t || !t.dataset.key) return;
+  S.lbKey = t.dataset.key;
+  renderLightbox();
+});
 $("#lbImg").onclick = (e) => { e.stopPropagation(); };
 
 document.addEventListener("keydown", (e) => {
