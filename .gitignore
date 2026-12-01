@@ -24,3 +24,7 @@ thumbs/
 .idea/
 .DS_Store
 Thumbs.db
+
+# 网页分组功能的截图（人工核对用，别进版本库）
+_group_shot.png
+*.shot.png
